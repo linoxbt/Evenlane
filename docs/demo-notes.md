@@ -53,7 +53,7 @@ fee           0
 
 After the payment, `list_channels` on node a shows `remote_balance` `0x13de4355`: exactly Bao's share moved to Ada's node.
 
-### Second live payment, recorded in the demo video
+### Second live payment, recorded in the first demo video
 
 The same flow driven through the web UI on three phones (`docs/evenlane-demo.mp4`):
 
@@ -78,6 +78,18 @@ status        Success on the payer node, fee 0x0
 ```
 
 Node a's channel then read `local_balance` 189000000001 and `remote_balance` 999999999: three shares of 333333333 in total.
+
+### Fourth live payment, recorded in the current demo video
+
+Ada adds a 10 CKB dinner (all three). Bao adds a 3 CKB taxi shared only with Ada, so Ada owes Bao 150000000 and Bao owes Ada 333333333. The hub offsets the two (`ObligationsOffset`), and Bao pays the remaining 183333333 shannons through the web UI:
+
+```
+payment hash  0xe91eac4590bea58154b2a90afa9e895da5e5b78f1de9ba667ab547dfac65a912
+preimage      0x72a67d3560c226c9388aa116a27b6624d2f8ffe08e666e4a2a6af28e95520311
+status        Success, fee 0x0
+```
+
+sha256(preimage) equals the hash (checked). Node a's channel then read `remote_balance` `0x46883bd4` = 1183333332 shannons = 3 × 333333333 + 183333333.
 
 ## Where the nodes and this spec differed
 

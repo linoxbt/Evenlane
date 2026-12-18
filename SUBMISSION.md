@@ -24,8 +24,8 @@ Groups who settle up with each other again and again: flatmates, friends on a tr
 
 ## Video demonstration
 
-- [docs/evenlane-demo.mp4](docs/evenlane-demo.mp4) (59 s). *[Add a YouTube/Drive link if CKBoost needs a URL.]*
-- It shows Ada, Bao and Cho on three phones. Ada creates a tab and shares the link, the others join, and Ada adds a 10 CKB dinner. Bao pays 3.33333333 CKB over a real Fiber testnet channel and the hash appears in both views. A closing card shows `get_payment` on the payer node returning `Success` for the same hash.
+- [docs/evenlane-demo.mp4](docs/evenlane-demo.mp4) (2 min 4 s). *[Add a YouTube/Drive link if CKBoost needs a URL.]*
+- It shows Ada, Bao and Cho on three phones. Ada creates a tab and shares the link, the others join, and Ada adds a 10 CKB dinner split three ways. Bao adds a 3 CKB taxi shared only with Ada, the two debts cancel out, and Bao pays the remaining 1.83333333 CKB over a real Fiber testnet channel. The hash appears on both phones. A card then shows `get_payment` on the payer node returning `Success` for the same hash, and a closing card says what the hosted version mocks.
 
 ## Technical breakdown and how Fiber is used
 
@@ -60,7 +60,7 @@ Mock mode implements the same interface with `mock_`-prefixed hashes, so the pro
 
 Fully working:
 - Create and join tabs (share link), equal splits (all or some members) and exact splits, automatic offsets, the netted summary, paying a share, the payment history, leaving a tab once your shares are settled.
-- **Live Fiber payments on CKB testnet.** Two fnn v0.10.1 nodes, a 2000 CKB channel (funding tx `0x0615a108…8925`), and three real payments of 333333333 shannons, hashes `0xb0681bab…df81`, `0x3129f676…31c6` and `0xe8299a3c…b9a1` (the last one after the payment-safety rewrite), all `Success` on the payer node. Details: [docs/demo-notes.md](docs/demo-notes.md).
+- **Live Fiber payments on CKB testnet.** Two fnn v0.10.1 nodes, a 2000 CKB channel (funding tx `0x0615a108…8925`), and four real payments, all `Success` on the payer node: three of 333333333 shannons (`0xb0681bab…df81`, `0x3129f676…31c6`, `0xe8299a3c…b9a1`) and one of 183333333 shannons after an automatic offset (`0xe91eac45…a912`, the one in the video). Details: [docs/demo-notes.md](docs/demo-notes.md).
 
 Simulated or simplified, stated plainly:
 - **The hosted URL runs in mock mode.** Its payments are simulated and labelled MOCK.
