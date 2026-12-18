@@ -87,9 +87,9 @@ export type Payment = {
   status: PaymentStatus;
   feeMinor: Minor | null;
   error: string | null;
-  mode: "mock" | "live";
+  mode: "live";
   createdAt: string;
-  /** Node that sends this payment ("<role>:<pubkey>" live, "mock"). Absent on older payments. */
+  /** Node that sends this payment ("<role>:<pubkey>"). Absent on older payments. */
   payerNode?: string | null;
   /** Set when the hub could not resolve the payment on its own for a long time. */
   needsOperator?: boolean;

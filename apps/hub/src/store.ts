@@ -211,6 +211,21 @@ export class Store {
   }
   pendingPaymentsForTrip(tripId: string) { return this.many<Payment>("SELECT data FROM payments WHERE trip_id = ? AND status = 'pending' ORDER BY seq", tripId); }
 
+  /** Public network figures for the landing page: counts and the latest settled payments, no names. */
+  stats(recent = 6) {
+    const n = (sql: string) => Number((this.q(sql).get() as { n: number }).n);
+    const done = this.many<Payment>("SELECT data FROM payments WHERE status = 'succeeded' ORDER BY seq DESC");
+    const settled = done.reduce((a, p) => a + BigInt(p.amountMinor), 0n);
+    return {
+      tabs: n("SELECT COUNT(*) AS n FROM trips"),
+      people: n("SELECT COUNT(*) AS n FROM members"),
+      receipts: n("SELECT COUNT(*) AS n FROM receipts"),
+      payments: done.length,
+      settledMinor: settled.toString(),
+      recent: done.slice(0, recent).map((p) => ({ paymentHash: p.paymentHash, amountMinor: p.amountMinor, feeMinor: p.feeMinor, at: p.createdAt })),
+    };
+  }
+
   /** Id of the newest event for a trip. Every change to a trip is an event, so this versions the trip view. */
   tripVersion(tripId: string): number {
     const row = this.q("SELECT MAX(id) AS v FROM events WHERE trip_id = ?").get(tripId) as { v: number | null };

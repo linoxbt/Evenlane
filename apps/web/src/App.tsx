@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, Route, Routes } from "react-router-dom";
 import { api } from "./api.ts";
-import { Icon, Notice, PROOF_URL, type Health } from "./ui.tsx";
+import { Icon, Notice, type Health } from "./ui.tsx";
 
 // Each page is its own module and its own bundle chunk, loaded only when visited.
 const Landing = lazy(() => import("./pages/Landing.tsx"));
@@ -41,16 +41,7 @@ export function App() {
         </Suspense>
       </main>
       <footer className="foot">
-        {health?.fiberMode === "live" ? (
-          <>Every share settles as a real Fiber payment over a CKB testnet channel. In this hosted demo the tab's organizer is paid on one demo Fiber node and guests pay from the other, and the server drives both nodes for you, so guests pay the organizer (not each other). Testnet CKB only: no real money.</>
-        ) : (
-          <>This deployment simulates payments (mock mode), so no money moves here. The real Fiber testnet payment is shown in the video and written up in the demo notes.</>
-        )}
-        {health?.fiberMode === "mock" && health.liveProofHash && (
-          <div className="proof">
-            Live testnet proof: <a href={PROOF_URL} target="_blank" rel="noreferrer"><code>{health.liveProofHash}</code></a>
-          </div>
-        )}
+        Every share settles as a real Fiber payment over a CKB testnet channel. In this hosted version the tab's organizer is paid on one Evenlane Fiber node and guests pay from the other; the server drives both nodes, so guests pay the organizer, not each other. Testnet CKB only, so no real money.
       </footer>
     </div>
   );
@@ -58,19 +49,10 @@ export function App() {
 
 function ModeBadge({ health }: { health: Health | null }) {
   if (!health) return null;
-  const live = health.fiberMode === "live";
-  const badge = (
-    <span className={`mode ${live ? "live" : "mock"}`} title={live ? "Payments go over real Fiber testnet channels" : "Payments are simulated on this deployment. Tap for the live testnet proof."}>
+  return (
+    <span className="mode live" title="Payments go over real Fiber channels on CKB testnet">
       <span className="dot" />
-      {live ? "LIVE · testnet" : "MOCK"}
+      LIVE · testnet
     </span>
   );
-  if (!live && health.liveProofHash) {
-    return (
-      <a href={PROOF_URL} target="_blank" rel="noreferrer" className="mode-link" aria-label="Mock mode. Open the live testnet proof">
-        {badge}
-      </a>
-    );
-  }
-  return badge;
 }

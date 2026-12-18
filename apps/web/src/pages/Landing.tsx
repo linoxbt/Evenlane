@@ -1,10 +1,21 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { savedTrips } from "../api.ts";
-import { Avatar, Icon, tintOf } from "../ui.tsx";
+import { formatMinor } from "@evenlane/ledger";
+import { api, savedTrips, type NetworkStats } from "../api.ts";
+import { Icon, tintOf } from "../ui.tsx";
 
 // Landing page: marketing only. Creating and joining a tab live on their own pages.
 export default function Landing() {
   const trips = savedTrips();
+  const [stats, setStats] = useState<NetworkStats | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = () => api.stats().then((s) => live && setStats(s)).catch(() => {});
+    load();
+    const t = setInterval(load, 15_000);
+    return () => { live = false; clearInterval(t); };
+  }, []);
+  const latest = stats?.recent[0];
 
   return (
     <>
@@ -31,87 +42,64 @@ export default function Landing() {
           <p className="no-login">No sign-up, no password. Your place in a tab is a private key kept on your phone.</p>
 
           <div className="trust">
-            <span className="avatar-stack">
-              <Avatar name="Ada" id="a" size="sm" />
-              <Avatar name="Bao" id="b" size="sm" />
-              <Avatar name="Cho" id="c" size="sm" />
-            </span>
+            <span className="trust-ico"><Icon name="check" size={16} /></span>
             Exact splits, no rounding drift. The payment hash is the receipt.
           </div>
         </div>
 
-        <div className="landing-art" aria-hidden>
-          <div className="shape mint" />
-          <div className="shape butter" />
+        <div className="landing-art">
+          <div className="shape mint" aria-hidden />
+          <div className="shape butter" aria-hidden />
           <div className="phone">
-            <div className="phone-notch" />
+            <div className="phone-notch" aria-hidden />
             <div className="phone-body">
               <div className="ph-hello">
-                <Avatar name="Ada" id="a" size="sm" />
+                <span className="brand-mark" aria-hidden><Icon name="bolt" size={16} /></span>
                 <div>
-                  <b>Hi, Ada</b>
-                  <span>Lisbon weekend</span>
+                  <b>Evenlane network</b>
+                  <span>Live on CKB testnet</span>
                 </div>
               </div>
               <div className="ph-owed">
-                <span>You're owed in total</span>
-                <strong>6.66666666 <small>CKB</small></strong>
+                <span>Settled over Fiber so far</span>
+                <strong>{stats ? formatMinor(stats.settledMinor) : "…"} <small>CKB</small></strong>
                 <div className="ph-owed-foot">
-                  <span className="avatar-stack">
-                    <Avatar name="Bao" id="b" size="sm" />
-                    <Avatar name="Cho" id="c" size="sm" />
-                  </span>
-                  <span>from 2 friends</span>
-                  <span className="ph-btn">Settle up</span>
+                  <span>{stats ? `${stats.payments} ${stats.payments === 1 ? "payment" : "payments"}` : "Loading…"}</span>
                 </div>
               </div>
               <div className="ph-tiles">
                 <div className="butter">
-                  <span>You owe</span>
-                  <b>0 CKB</b>
+                  <span>Tabs</span>
+                  <b>{stats?.tabs ?? "…"}</b>
                 </div>
                 <div className="mint">
-                  <span>Settled</span>
-                  <b>3 shares</b>
+                  <span>People</span>
+                  <b>{stats?.people ?? "…"}</b>
                 </div>
               </div>
-              <div className="ph-list-head">Receipts</div>
-              {[
-                ["Dinner at Taberna", "3 people · split equally", "+6.67", "pos", "butter"],
-                ["Taxi to Belém", "2 people · Bao paid", "−1.50", "neg", "sky"],
-                ["Tram day passes", "3 people · exact", "+4.20", "pos", "lilac"],
-                ["Pastéis", "3 people", "Settled", "", "peach"],
-              ].map(([t, s, a, c, tint]) => (
-                <div className="ph-row" key={t}>
-                  <span className={`ph-ico ${tint}`}>
-                    <Icon name="receipt" size={14} />
+              <div className="ph-list-head">Latest payments</div>
+              {stats && stats.recent.length === 0 && <div className="ph-empty">No payments yet. Start a tab and settle the first share.</div>}
+              {stats?.recent.slice(0, 4).map((p, i) => (
+                <div className="ph-row" key={p.paymentHash ?? i}>
+                  <span className={`ph-ico ${["butter", "sky", "lilac", "peach"][i % 4]}`}>
+                    <Icon name="check" size={14} />
                   </span>
                   <div>
-                    <b>{t}</b>
-                    <span>{s}</span>
+                    <b className="mono">{p.paymentHash ? `${p.paymentHash.slice(0, 8)}…${p.paymentHash.slice(-4)}` : "payment"}</b>
+                    <span>{ago(p.at)}{p.feeMinor === "0" ? " · no fee" : ""}</span>
                   </div>
-                  <em className={c}>{a}</em>
+                  <em className="pos">+{formatMinor(p.amountMinor)}</em>
                 </div>
               ))}
             </div>
           </div>
-          <div className="float toast">
-            <span className="tick">
-              <Icon name="check" size={16} />
-            </span>
-            <div>
-              <span>Bao paid you</span>
-              <b>+3.33333333 CKB</b>
+          {latest?.paymentHash && (
+            <div className="float hash">
+              <span>latest payment hash</span>
+              <code>{latest.paymentHash.slice(0, 6)}…{latest.paymentHash.slice(-4)}</code>
+              <i>testnet ✓</i>
             </div>
-          </div>
-          <div className="float pill">
-            <Icon name="split" size={16} /> Split 3 ways
-          </div>
-          <div className="float hash">
-            <span>payment hash</span>
-            <code>0xe91e…a912</code>
-            <i>testnet ✓</i>
-          </div>
+          )}
         </div>
       </section>
 
@@ -158,4 +146,12 @@ export default function Landing() {
       </section>
     </>
   );
+}
+
+function ago(iso: string) {
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
 }
