@@ -91,6 +91,15 @@ status        Success, fee 0x0
 
 sha256(preimage) equals the hash (checked). Node a's channel then read `remote_balance` `0x46883bd4` = 1183333332 shannons = 3 × 333333333 + 183333333.
 
+## Hosted live payments (Railway)
+
+The same two nodes and channel now run inside the hosted container (`EVENLANE_RUN_NODES=1`), unpacked from the encrypted bundle `deploy/nodes.bundle.enc`. Payments made on https://evenlane-production.up.railway.app are real testnet Fiber payments. Each one below came back `succeeded` from the hub, which marks a payment succeeded only after `get_payment` on the paying node returns `Success`.
+
+| Amount | Payment hash | Notes |
+|---|---|---|
+| 1 CKB (100000000 shannons) | `0xebee1f9ec93501470917bed77236fc4cdbb6482221bb7e5522be19d3eebc0ab5` | First hosted payment, settled in 2.1 s |
+| 1.83333333 CKB (183333333 shannons) | `0x8dc7fac9520e32fbbd2b520cb05b0f524f1647731bbc119dfeb0f8f5ec89f515` | Bao pays Ada after the taxi offset; the one in the current video |
+
 ## Where the nodes and this spec differed
 
 - `new_invoice` accepted `final_expiry_delta` (`0x36ee800`, 16 h). The `final_cltv` fallback was not needed.
