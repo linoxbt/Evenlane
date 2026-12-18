@@ -1,0 +1,32 @@
+{
+  "name": "evenlane",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --import tsx --test --test-reporter=spec packages/*/test/*.test.ts apps/hub/test/*.test.ts",
+    "dev:hub": "tsx watch apps/hub/src/main.ts",
+    "dev:web": "npm run dev -w @evenlane/web",
+    "build": "npm run build -w @evenlane/web",
+    "start": "tsx apps/hub/src/main.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@ckb-ccc/core": "^1.25.0",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.10",
+    "ulid": "^3.0.2",
+    "zod": "^3.25.76"
+  }
+}

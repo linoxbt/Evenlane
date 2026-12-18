@@ -1,0 +1,135 @@
+import { z } from "zod";
+
+export const MinorSchema = z.string().regex(/^[0-9]+$/, "BAD_MINOR").max(39);
+export type Minor = string;
+
+export const AssetSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("ckb"), displayDecimals: z.literal(8).default(8), network: z.enum(["testnet", "mainnet"]) }),
+  z.object({
+    kind: z.literal("udt"),
+    displayDecimals: z.number().int().min(0).max(18),
+    name: z.string().min(1).max(16),
+    script: z.object({
+      codeHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+      hashType: z.enum(["type", "data", "data1"]),
+      args: z.string().regex(/^0x[0-9a-fA-F]*$/),
+    }),
+  }),
+]);
+export type Asset =
+  | { kind: "ckb"; displayDecimals: 8; network: "testnet" | "mainnet" }
+  | {
+      kind: "udt";
+      displayDecimals: number;
+      name: string;
+      script: { codeHash: string; hashType: "type" | "data" | "data1"; args: string };
+    };
+
+export type Trip = { id: string; name: string; asset: Asset; joinCode: string; createdAt: string };
+
+export type Member = {
+  id: string;
+  tripId: string;
+  displayName: string;
+  fiberPubkey: string | null;
+  tokenHash: string;
+  joinedAt: string;
+};
+/** What the API returns about a member: never the token hash. */
+export type PublicMember = Omit<Member, "tokenHash">;
+
+export type SplitMode = "equal" | "exact";
+export type Share = { memberId: string; amountMinor: Minor };
+
+export type Receipt = {
+  id: string;
+  tripId: string;
+  paidByMemberId: string;
+  totalMinor: Minor;
+  memo: string;
+  splitMode: SplitMode;
+  shares?: Share[];
+  createdAt: string;
+};
+
+export type Obligation = {
+  id: string;
+  tripId: string;
+  receiptId: string;
+  fromMemberId: string;
+  toMemberId: string;
+  amountMinor: Minor;
+  settledMinor: Minor;
+  status: "open" | "paid";
+  createdAt: string;
+};
+
+export type PaymentStatus = "pending" | "succeeded" | "failed";
+export type Payment = {
+  id: string;
+  tripId: string;
+  obligationId: string;
+  amountMinor: Minor;
+  invoiceAddress: string | null;
+  paymentHash: string | null;
+  status: PaymentStatus;
+  feeMinor: Minor | null;
+  error: string | null;
+  mode: "mock" | "live";
+  createdAt: string;
+};
+
+export type NetEdgeView = { debtorId: string; creditorId: string; amountMinor: Minor; obligationIds: string[] };
+
+export type TripView = {
+  trip: Trip;
+  me: PublicMember;
+  members: PublicMember[];
+  receipts: Receipt[];
+  obligations: Obligation[];
+  nets: NetEdgeView[];
+  payments: Payment[];
+};
+
+export type LedgerEvent =
+  | { type: "TripCreated"; trip: Trip }
+  | { type: "MemberJoined"; member: Member }
+  | { type: "MemberPubkeySet"; memberId: string; fiberPubkey: string }
+  | { type: "ReceiptAdded"; receipt: Receipt }
+  | { type: "ObligationsIssued"; receiptId: string; obligations: Obligation[] }
+  | { type: "PaymentStarted"; payment: Payment }
+  | { type: "PaymentInvoiced"; paymentId: string; invoiceAddress: string; paymentHash: string }
+  | { type: "PaymentSettled"; paymentId: string; paymentHash: string; feeMinor: Minor }
+  | { type: "PaymentFailed"; paymentId: string; error: string };
+
+// ---- HTTP request bodies ----
+
+const DisplayName = z.string().trim().min(1).max(40);
+export const FiberPubkeySchema = z
+  .string()
+  .regex(/^[0-9a-fA-F]{66}$/, "fiberPubkey must be 66 hex chars, compressed secp256k1, without 0x");
+
+export const CreateTripBody = z.object({
+  name: z.string().trim().min(1).max(80),
+  displayName: DisplayName,
+  asset: z
+    .object({ kind: z.literal("ckb"), network: z.literal("testnet") })
+    .default({ kind: "ckb", network: "testnet" }),
+});
+
+export const JoinTripBody = z.object({
+  joinCode: z.string().trim().min(4).max(32),
+  displayName: DisplayName,
+  fiberPubkey: FiberPubkeySchema.optional(),
+});
+
+export const AddReceiptBody = z.object({
+  totalMinor: MinorSchema,
+  memo: z.string().trim().min(1).max(120),
+  splitMode: z.enum(["equal", "exact"]),
+  shares: z.array(z.object({ memberId: z.string().min(1), amountMinor: MinorSchema })).optional(),
+});
+
+export const SetPubkeyBody = z.object({ fiberPubkey: FiberPubkeySchema });
+
+export type ApiError = { error: string; message: string };
