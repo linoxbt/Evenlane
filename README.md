@@ -24,7 +24,7 @@ Built for *Show Me the Use Case: Fiber Network Product Hackathon* (CKB testnet).
 
 1. **Ledger** (`packages/ledger`): equal split by largest remainder (optionally among a subset of members), exact split validation, obligations toward the payer, pairwise netting, automatic offsets (when two people owe each other, the smaller debt cancels against the larger), settlement. Pure functions; all amounts are integer strings of minor units.
 2. **Hub** (`apps/hub`): HTTP API over an append-only event log. Every write is one SQLite transaction that appends events and updates the projection; a test rebuilds the projection from events and checks it matches. Recording the node's answer about a payment twice changes nothing, and the database allows only one pending payment per share.
-3. **FiberPort** (`packages/fiber-port`): the only Fiber boundary. `FIBER_MODE=mock` simulates payments (hashes prefixed `mock_`); `FIBER_MODE=live` drives two fnn v0.10.1 nodes over JSON-RPC. Pay = `new_invoice` on the creditor's node → `parse_invoice` amount check on the debtor's node → `send_payment` → poll `get_payment` until `Success`. If the outcome is unclear (a timeout, a dropped connection) the payment stays pending and is checked again, always on the node that sent it. It is only marked failed when that same node confirms nothing was sent, so a retry can never pay twice. "Never sent" is re-checked for a day afterwards, and a late success is still recorded. Pay also carries the amount the person confirmed, and the hub refuses to charge a different one.
+3. **FiberPort** (`packages/fiber-port`): the only Fiber boundary. It drives two fnn v0.10.1 nodes over JSON-RPC; there is no simulated mode (the tests use an in-memory fake that lives under `packages/fiber-port/test/`). Pay = `new_invoice` on the creditor's node → `parse_invoice` amount check on the debtor's node → `send_payment` → poll `get_payment` until `Success`. If the outcome is unclear (a timeout, a dropped connection) the payment stays pending and is checked again, always on the node that sent it. It is only marked failed when that same node confirms nothing was sent, so a retry can never pay twice. "Never sent" is re-checked for a day afterwards, and a late success is still recorded. Pay also carries the amount the person confirmed, and the hub refuses to charge a different one.
 4. **Web** (`apps/web`): one-column, phone-first UI. Create a tab, share the `/j/<code>` link, add receipts (split equally among chosen people, or exact amounts), see the netted summary, tap Pay, watch the invoice → hash → settled. Members with nothing open can leave a tab.
 
 ## Pages
@@ -41,9 +41,9 @@ Each page is its own module (`apps/web/src/pages/`) and its own bundle chunk, lo
 
 No login: you join a tab through its link or code, and your device keeps a private token for that tab (the hub stores only its SHA-256).
 
-## Run it (mock mode, no node needed)
+## Run it
 
-Node 22.13+.
+Node 22.13+. The hub needs two running Fiber nodes (see *Live Fiber on testnet* below); it refuses to start without their RPC addresses. `npm test` needs no node.
 
 ```bash
 npm install
@@ -57,7 +57,7 @@ npm test
 npm run build && npm start
 ```
 
-Open http://127.0.0.1:8787. For UI development run `npm run dev:hub` and `npm run dev:web` (Vite on :5173 proxies `/api`).
+With `EVENLANE_PAYER_RPC_URL` and `EVENLANE_PAYEE_RPC_URL` set, open http://127.0.0.1:8787. For UI development run `npm run dev:hub` and `npm run dev:web` (Vite on :5173 proxies `/api`).
 
 ## Run it live on Fiber testnet
 
@@ -80,7 +80,7 @@ Open http://127.0.0.1:8787. For UI development run `npm run dev:hub` and `npm ru
    ```
 6. Start the hub live:
    ```bash
-   FIBER_MODE=live EVENLANE_MEMBER_NODE_MAP_FILE=./data/node-map.txt npm start
+   EVENLANE_MEMBER_NODE_MAP_FILE=./data/node-map.txt npm start
    ```
 7. Run the end-to-end payment (creates Ada, Bao and Cho, binds Ada to node b and Bao to node a, adds a 10 CKB dinner, and Bao pays 3.33333333 CKB):
    ```bash
@@ -93,7 +93,7 @@ All settings are environment variables; see [.env.example](.env.example).
 
 | variable | default | meaning |
 |---|---|---|
-| `FIBER_MODE` | `mock` | `mock` simulates payments; `live` calls two fnn nodes |
+| `CORS_ORIGINS` | none | browser origins allowed to call the API from another host (the Netlify frontend) |
 | `HOST`, `HUB_PORT` (or `PORT`) | `127.0.0.1`, `8787` | where the hub listens |
 | `DATABASE_PATH` | `./data/evenlane.sqlite` | SQLite file (event log + projection) |
 | `WEB_DIST` | `./apps/web/dist` | built web app served by the hub |
@@ -101,7 +101,6 @@ All settings are environment variables; see [.env.example](.env.example).
 | `TRUST_PROXY` | `0` | number of reverse proxies in front of the hub (Railway: `1`). The client address is read that many entries from the right of `X-Forwarded-For`, so a forged entry cannot dodge rate limits. Set it only when the hub is reachable solely through the proxy |
 | `RATE_LIMIT_PER_MIN` | `300` | requests per minute per IP; creating, joining and paying get a tenth of that |
 | `EVENLANE_MAX_PAYMENT_MINOR` | `100000000000` (1000 CKB) | largest single payment the hub will send |
-| `EVENLANE_LIVE_PROOF_HASH` | none | shown in mock mode as a link to the live proof |
 | `EVENLANE_AUTO_BIND` | none | `organizer`: each tab's organizer is paid on the payee node and every guest pays from the payer node (hosted demo) |
 | `EVENLANE_RUN_NODES` | none | `1`: the container also runs the two demo fnn nodes, unpacked once from `deploy/nodes.bundle.enc` with `EVENLANE_NODES_BUNDLE_KEY` |
 | `EVENLANE_PAYER_RPC_URL`, `EVENLANE_PAYEE_RPC_URL` | none | live: the two nodes' RPC URLs (server only, never sent to the browser) |
@@ -132,7 +131,7 @@ DATABASE_PATH=./data/evenlane.sqlite npx tsx scripts/resolve-payment.ts <payment
 apps/web/              React + Vite UI
 apps/hub/              Fastify API, SQLite event store, payment sweeper
 packages/ledger/       money rules (pure)
-packages/fiber-port/   FiberPort interface, mock and live adapters
+packages/fiber-port/   FiberPort interface and the live fnn adapter (test fake under test/)
 packages/shared/       types and zod request schemas
 scripts/               node keys, node start, channel open, live demo payment, container entrypoint, resolve a stuck payment
 docs/                  SPEC, pmf, demo notes
@@ -140,7 +139,7 @@ docs/                  SPEC, pmf, demo notes
 
 ## What is real and what is simulated
 
-See [SUBMISSION.md](SUBMISSION.md#what-is-fully-working-and-what-is-mocked). In short: the money rules, API, UI and the live Fiber payment path are real and tested on testnet. The demo runs both Fiber nodes on one machine, with the hub holding both nodes' RPC access and the operator binding members to nodes, and the public deployment runs those two nodes inside its container, so its payments are real testnet Fiber payments.
+See [SUBMISSION.md](SUBMISSION.md#what-is-fully-working-and-what-is-simplified). In short: the money rules, API, UI and the live Fiber payment path are real and tested on testnet. The demo runs both Fiber nodes on one machine, with the hub holding both nodes' RPC access and the operator binding members to nodes, and the public deployment runs those two nodes inside its container, so its payments are real testnet Fiber payments.
 
 ## License
 

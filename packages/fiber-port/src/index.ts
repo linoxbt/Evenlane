@@ -51,7 +51,7 @@ export class FiberError extends Error {
 }
 
 export interface FiberPort {
-  mode: "mock" | "live";
+  mode: "live";
   /** Throws FiberError (notSent) MEMBER_NODE_UNBOUND / CHANNEL_NOT_READY / INSUFFICIENT_BALANCE / PAYMENT_TOO_LARGE. */
   checkRoute(input: { debtorMemberId: string; creditorMemberId: string; amountMinor: string }): Promise<void>;
   createInvoice(input: { creditorMemberId: string; amountMinor: string; memo: string; asset: Asset }): Promise<{ invoiceAddress: string; paymentHash: string }>;
@@ -70,42 +70,6 @@ export interface FiberPort {
    * reachable, is still the same node, and has no record of the hash. Any doubt is a different error.
    */
   getPayment(input: { debtorMemberId: string; paymentHash: string; payerNode?: string | null }): Promise<FiberPayResult>;
-}
-
-// ---------------- mock (§10) ----------------
-
-export class MockFiberPort implements FiberPort {
-  readonly mode = "mock" as const;
-  private invoices = new Map<string, { amountMinor: string }>();
-  private payments = new Map<string, FiberPayResult>();
-
-  async checkRoute(): Promise<void> {}
-  async payerNodeFor(): Promise<string> {
-    return "mock";
-  }
-
-  async createInvoice(input: { creditorMemberId: string; amountMinor: string; memo: string; asset: Asset }) {
-    const id = ulid();
-    const paymentHash = `mock_${id}`;
-    this.invoices.set(paymentHash, { amountMinor: input.amountMinor });
-    return { invoiceAddress: `mockinv_${id}`, paymentHash };
-  }
-
-  async payInvoice(input: { debtorMemberId: string; invoiceAddress: string; amountMinor: string; asset: Asset }): Promise<FiberPayResult> {
-    const paymentHash = input.invoiceAddress.replace(/^mockinv_/, "mock_");
-    const inv = this.invoices.get(paymentHash);
-    if (!inv) throw new FiberError("UNKNOWN_INVOICE", "Mock invoice not found.", 402, { notSent: true });
-    if (inv.amountMinor !== input.amountMinor) throw new FiberError("AMOUNT_MISMATCH", "Invoice amount does not match the obligation.", 422, { notSent: true });
-    const r: FiberPayResult = { paymentHash, status: "succeeded", feeMinor: "0", error: null };
-    this.payments.set(paymentHash, r);
-    return r;
-  }
-
-  async getPayment(input: { debtorMemberId: string; paymentHash: string }): Promise<FiberPayResult> {
-    const r = this.payments.get(input.paymentHash);
-    if (!r) throw new FiberError("PAYMENT_NOT_FOUND", "Mock payment not found (mock state is in memory and resets on restart).", 404);
-    return r;
-  }
 }
 
 // ---------------- JSON-RPC (§11) ----------------
@@ -373,11 +337,11 @@ export class LiveFiberPort implements FiberPort {
 }
 
 export function fiberPortFromEnv(env = process.env, opts: { autoRole?: (memberId: string) => "payer" | "payee" | undefined } = {}): FiberPort {
-  const mode = (env.FIBER_MODE ?? "mock").toLowerCase();
-  if (mode !== "live") return new MockFiberPort();
+  // Evenlane always settles over real Fiber nodes; there is no simulated mode.
+  if (env.FIBER_MODE && env.FIBER_MODE.toLowerCase() !== "live") throw new Error(`FIBER_MODE=${env.FIBER_MODE} is not supported: Evenlane only runs against real Fiber nodes`);
   const need = (k: string) => {
     const v = env[k];
-    if (!v) throw new Error(`FIBER_MODE=live needs ${k}`);
+    if (!v) throw new Error(`Evenlane needs ${k} (the Fiber node RPC address)`);
     return v;
   };
   const mapFile = env.EVENLANE_MEMBER_NODE_MAP_FILE;

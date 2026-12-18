@@ -1,7 +1,8 @@
 // Regression tests for the payment-safety audit findings, plus the features added with them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MockFiberPort, FiberError, type FiberPort, type FiberPayResult } from "@evenlane/fiber-port";
+import { FiberError, type FiberPort, type FiberPayResult } from "@evenlane/fiber-port";
+import { FakeFiberPort } from "../../../packages/fiber-port/test/fake-port.ts";
 import { buildApp, type AppOptions } from "../src/app.ts";
 import { Store } from "../src/store.ts";
 
@@ -173,7 +174,7 @@ test("audit: node URLs never reach the client, in errors or in stored payments",
 });
 
 test("audit: amounts above u128 and oversized share lists are rejected", async () => {
-  const { call } = setup(new MockFiberPort());
+  const { call } = setup(new FakeFiberPort());
   const t = await tab(call);
   const big = await call("POST", `/api/trips/${t.tripId}/receipts`, { totalMinor: "9".repeat(39), memo: "x", splitMode: "equal" }, t.ada.token);
   assert.equal(big.body.error, "BAD_MINOR");
@@ -184,7 +185,7 @@ test("audit: amounts above u128 and oversized share lists are rejected", async (
 });
 
 test("audit: debts both ways cancel, so Pay charges the netted amount; replay agrees", async () => {
-  const { call, store } = setup(new MockFiberPort());
+  const { call, store } = setup(new FakeFiberPort());
   const t = await tab(call, "1000"); // bao owes ada 500
   await call("POST", `/api/trips/${t.tripId}/receipts`, { totalMinor: "400", memo: "taxi", splitMode: "equal" }, t.bao.token); // ada owes bao 200
   const v = (await call("GET", `/api/trips/${t.tripId}`, undefined, t.bao.token)).body;
@@ -211,7 +212,7 @@ test("audit: no offset touches a share whose payment is in flight", async () => 
 });
 
 test("audit: equal split over chosen participants; strangers rejected", async () => {
-  const { call } = setup(new MockFiberPort());
+  const { call } = setup(new FakeFiberPort());
   const t = await tab(call);
   const cho = await call("POST", "/api/trips/join", { joinCode: t.code, displayName: "Cho" });
   const r = await call("POST", `/api/trips/${t.tripId}/receipts`, { totalMinor: "90", memo: "x", splitMode: "equal", participants: [t.ada.member.id, cho.body.member.id] }, t.ada.token);
@@ -222,7 +223,7 @@ test("audit: equal split over chosen participants; strangers rejected", async ()
 });
 
 test("audit: leaving a tab, member cap, join preview gives the trip id", async () => {
-  const { call } = setup(new MockFiberPort());
+  const { call } = setup(new FakeFiberPort());
   const t = await tab(call);
   assert.equal((await call("GET", `/api/join/${t.code}`)).body.tripId, t.tripId);
   const blocked = await call("POST", `/api/trips/${t.tripId}/members/me/leave`, undefined, t.bao.token);
@@ -237,7 +238,7 @@ test("audit: leaving a tab, member cap, join preview gives the trip id", async (
 });
 
 test("audit: the trip view is versioned (304 when unchanged) and API answers are not cached", async () => {
-  const { call } = setup(new MockFiberPort());
+  const { call } = setup(new FakeFiberPort());
   const t = await tab(call);
   const first = await call("GET", `/api/trips/${t.tripId}`, undefined, t.bao.token);
   assert.equal(first.headers["cache-control"], "no-store");
@@ -248,7 +249,7 @@ test("audit: the trip view is versioned (304 when unchanged) and API answers are
 });
 
 test("audit: security headers and rate limiting", async () => {
-  const { call } = setup(new MockFiberPort(), { rateLimitPerMin: 50 });
+  const { call } = setup(new FakeFiberPort(), { rateLimitPerMin: 50 });
   const h = await call("GET", "/api/health");
   assert.match(String(h.headers["content-security-policy"]), /default-src 'self'/);
   assert.match(String(h.headers["content-security-policy"]), /frame-ancestors 'none'/);
@@ -359,7 +360,7 @@ test("review L3/L4: a share being paid is listed on its own; Pay charges only th
 });
 
 test("review M1: a forged X-Forwarded-For does not get around the rate limit", async () => {
-  const { call } = setup(new MockFiberPort(), { rateLimitPerMin: 50, trustProxy: 1 });
+  const { call } = setup(new FakeFiberPort(), { rateLimitPerMin: 50, trustProxy: 1 });
   let ok = 0, limited = 0;
   for (let i = 0; i < 12; i++) {
     const r = await call("POST", "/api/trips", { name: "T", displayName: "A" }, undefined, { "x-forwarded-for": `6.6.6.${i}, 203.0.113.9` });
@@ -371,7 +372,7 @@ test("review M1: a forged X-Forwarded-For does not get around the rate limit", a
 });
 
 test("rate limits count per CLIENT_IP_HEADER address when set (Railway's x-real-ip)", async () => {
-  const { call } = setup(new MockFiberPort(), { rateLimitPerMin: 50, clientIpHeader: "x-real-ip" });
+  const { call } = setup(new FakeFiberPort(), { rateLimitPerMin: 50, clientIpHeader: "x-real-ip" });
   const post = (ip: string) => call("POST", "/api/trips", { name: "T", displayName: "A" }, undefined, { "x-real-ip": ip });
   const a = [];
   for (let i = 0; i < 6; i++) a.push((await post("198.51.100.1")).status);

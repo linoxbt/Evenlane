@@ -2,9 +2,7 @@ import { useState, type ReactNode } from "react";
 import { formatMinor } from "@evenlane/ledger";
 import { ApiError } from "./api.ts";
 
-export type Health = { fiberMode: "mock" | "live"; liveProofHash: string | null };
-/** Where the real testnet payment is written up (fnn version, channel, hashes, get_payment output). */
-export const PROOF_URL = "https://github.com/linoxbt/Evenlane/blob/main/docs/demo-notes.md";
+export type Health = { fiberMode: "live"; network: string };
 
 // ---------------- helpers ----------------
 

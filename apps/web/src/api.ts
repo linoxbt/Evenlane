@@ -19,7 +19,7 @@ async function call<T>(
   if (opts.etag) headers["if-none-match"] = opts.etag;
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, {
+    res = await fetch(`${API_BASE}/api${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -35,6 +35,9 @@ async function call<T>(
   if (!res.ok && res.status !== 202) throw new ApiError(res.status, data.error ?? "ERROR", data.message ?? `Request failed (${res.status}).`, data);
   return { status: res.status, data: data as T, etag: res.headers.get("etag") };
 }
+
+/** Where the hub lives. Empty = same origin; the Netlify build points it at the Railway hub. */
+const API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
 
 // ---- session tokens: one per trip, kept on this device only ----
 const TOKEN_KEY = (tripId: string) => `evenlane.token.${tripId}`;
@@ -61,13 +64,15 @@ export function forget(tripId: string) {
 }
 
 type Joined = { trip: Trip; member: PublicMember; token: string };
+export type NetworkStats = { tabs: number; people: number; receipts: number; payments: number; settledMinor: string; recent: { paymentHash: string | null; amountMinor: string; feeMinor: string | null; at: string }[] };
 export type JoinPreview = { tripId: string; tripName: string; members: string[] };
 
 // Conditional loads: the hub answers 304 when the tab has not changed since the last load.
 const lastView = new Map<string, { etag: string; view: TripView }>();
 
 export const api = {
-  health: () => call<{ ok: boolean; fiberMode: "mock" | "live"; liveProofHash: string | null }>("GET", "/health").then((r) => r.data),
+  health: () => call<{ ok: boolean; fiberMode: "live"; network: string }>("GET", "/health").then((r) => r.data),
+  stats: () => call<NetworkStats>("GET", "/stats").then((r) => r.data),
   async createTrip(name: string, displayName: string) {
     const { data } = await call<Joined>("POST", "/trips", { name, displayName, asset: { kind: "ckb", network: "testnet" } });
     remember(data.trip, data.member, data.token);

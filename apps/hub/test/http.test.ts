@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MockFiberPort, FiberError, type FiberPort } from "@evenlane/fiber-port";
+import { FiberError, type FiberPort } from "@evenlane/fiber-port";
+import { FakeFiberPort } from "../../../packages/fiber-port/test/fake-port.ts";
 import { buildApp, sweepPending, normalizeJoinCode } from "../src/app.ts";
 import { Store } from "../src/store.ts";
 
-function setup(port: FiberPort = new MockFiberPort()) {
+function setup(port: FiberPort = new FakeFiberPort()) {
   const store = new Store(":memory:");
   const app = buildApp({ store, port, pollMs: 1, pollTimeoutMs: 20 });
   const call = async (method: string, url: string, body?: unknown, token?: string) => {
@@ -27,7 +28,7 @@ async function threeMembers(call: ReturnType<typeof setup>["call"]) {
   return { tripId, code, ada, bao: { id: b.body.member.id, token: b.body.token }, cho: { id: ch.body.member.id, token: ch.body.token } };
 }
 
-test("create, join, receipt, pay against mock; second pay is ALREADY_PAID", async () => {
+test("create, join, receipt, pay against the fake Fiber; second pay is ALREADY_PAID", async () => {
   const { call } = setup();
   const { tripId, ada, bao, cho } = await threeMembers(call);
 
@@ -49,10 +50,10 @@ test("create, join, receipt, pay against mock; second pay is ALREADY_PAID", asyn
 
   const pay = await call("POST", `/api/trips/${tripId}/obligations/${baoOb.id}/pay`, undefined, bao.token);
   assert.equal(pay.status, 200, JSON.stringify(pay.body));
-  assert.match(pay.body.payment.paymentHash, /^mock_/);
-  assert.match(pay.body.payment.invoiceAddress, /^mockinv_/);
+  assert.match(pay.body.payment.paymentHash, /^0x[0-9a-f]{64}$/);
+  assert.match(pay.body.payment.invoiceAddress, /^fibt_/);
   assert.equal(pay.body.payment.status, "succeeded");
-  assert.equal(pay.body.payment.mode, "mock");
+  assert.equal(pay.body.payment.mode, "live");
 
   const again = await call("POST", `/api/trips/${tripId}/obligations/${baoOb.id}/pay`, undefined, bao.token);
   assert.equal(again.status, 409);
@@ -105,7 +106,7 @@ test("replay rebuilds the projection exactly", async () => {
 
 test("live-style errors: unbound node -> 409, pending -> 202 then sweeper settles", async () => {
   const unbound: FiberPort = {
-    ...new MockFiberPort(),
+    ...new FakeFiberPort(),
     mode: "live",
     checkRoute: async () => { throw new FiberError("MEMBER_NODE_UNBOUND", "no node", 409); },
   } as any;

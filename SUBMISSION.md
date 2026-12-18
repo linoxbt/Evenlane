@@ -51,20 +51,20 @@ Groups who settle up with each other again and again: flatmates, friends on a tr
 
 **Safe retries.** If `send_payment` times out or the connection drops, the hub does not know whether money moved, so the payment stays *pending* and the hub keeps asking `get_payment`. A payment is always checked on the node that sent it (recorded with the payment), and is only marked failed when that same node confirms nothing was sent. That conclusion is re-checked for a day, and a late success is still recorded. A second tap on Pay while one is pending is refused, Pay charges only the amount the person confirmed, and a payment unresolved for 30 minutes is flagged for the operator (`scripts/resolve-payment.ts`) instead of being guessed. The payment hash, which equals sha256(preimage), is shown to both people as the receipt.
 
-Mock mode implements the same interface with `mock_`-prefixed hashes, so the product works and is testable without a node.
+There is no simulated payment mode in the product: the hub only starts with two Fiber node RPC addresses. The automated tests use an in-memory fake of the same interface, kept under `packages/fiber-port/test/`.
 
 **Tests:** `npm test` runs 42 tests with no network access: the money rules and offsets, the live Fiber adapter against a stubbed node (invoice fields, timeouts, rejected payments, error text never leaking node URLs), HTTP flows, replay, concurrent and retried payments, the sweeper, rate limits and security headers.
 
 **Hardening:** security headers and a strict Content Security Policy, per-IP rate limits (tighter on create, join and pay; counted per client address as reported by the proxy, e.g. Railway's `X-Real-IP`, so forged headers are ignored), input caps (u128 amounts, 50 members, 500 receipts per tab), unprivileged container user, clean shutdown on `SIGTERM`.
 
-## What is fully working and what is mocked
+## What is fully working and what is simplified
 
 Fully working:
 - Create and join tabs (share link), equal splits (all or some members) and exact splits, automatic offsets, the netted summary, paying a share, the payment history, leaving a tab once your shares are settled.
 - **Live Fiber payments on CKB testnet.** Two fnn v0.10.1 nodes, a 2000 CKB channel (funding tx `0x0615a108…8925`), and four real payments, all `Success` on the payer node: three of 333333333 shannons (`0xb0681bab…df81`, `0x3129f676…31c6`, `0xe8299a3c…b9a1`) and one of 183333333 shannons after an automatic offset (`0xe91eac45…a912`, the one in the video). Details: [docs/demo-notes.md](docs/demo-notes.md).
 
 Simulated or simplified, stated plainly:
-- **The hosted URL runs two shared demo nodes.** Guests all pay from one node and organizers are all paid on the other, so a guest can't pay another guest there yet (that returns `SAME_NODE`, nothing is sent). Each payment is capped at 20 CKB. Mock mode is still available (`FIBER_MODE=mock`) for running without nodes.
+- **The hosted URL runs two shared demo nodes.** Guests all pay from one node and organizers are all paid on the other, so a guest can't pay another guest there yet (that returns `SAME_NODE`, nothing is sent). Each payment is capped at 20 CKB.
 - **Both Fiber nodes run in the same container as the hub, and the hub holds RPC access to both.** In the demo the hub can tell the payer's node to pay. That is a demo topology, not the product: in production each member's own node or wallet signs and the hub only asks.
 - **Members are bound to nodes automatically on the hosted demo** (`EVENLANE_AUTO_BIND=organizer`), or by the operator (`EVENLANE_MEMBER_NODE_MAP`). A member can save their own Fiber pubkey, but it is stored only and does not route payments yet.
 - No accounts: a member's access is a token stored on their device. Losing it means joining again.

@@ -177,3 +177,8 @@ test("auto binding: unmapped members fall back to autoRole; two guests on one no
   await assert.rejects(lp.checkRoute({ debtorMemberId: "g1", creditorMemberId: "g2", amountMinor: "5" }), (e: FiberError) => e.code === "SAME_NODE" && e.notSent);
   await assert.rejects(lp.checkRoute({ debtorMemberId: "nobody", creditorMemberId: "org", amountMinor: "5" }), { code: "MEMBER_NODE_UNBOUND" });
 });
+
+test("there is no simulated mode: FIBER_MODE=mock and missing RPC addresses are refused", () => {
+  assert.throws(() => fiberPortFromEnv({ FIBER_MODE: "mock" }), /not supported/);
+  assert.throws(() => fiberPortFromEnv({}), /EVENLANE_PAYER_RPC_URL/);
+});

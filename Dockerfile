@@ -41,8 +41,7 @@ COPY deploy/nodes.bundle.enc deploy/nodes.bundle.enc
 COPY scripts/docker-entrypoint.sh /usr/local/bin/evenlane-entrypoint
 COPY scripts/supervise-live.sh /usr/local/bin/evenlane-supervise
 RUN chmod 0755 /usr/local/bin/evenlane-entrypoint /usr/local/bin/evenlane-supervise && mkdir -p /data && chown node:node /data
-ENV FIBER_MODE=mock \
-    DATABASE_PATH=/data/evenlane.sqlite \
+ENV DATABASE_PATH=/data/evenlane.sqlite \
     WEB_DIST=/app/apps/web/dist \
     HOST=0.0.0.0
 EXPOSE 8787

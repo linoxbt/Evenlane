@@ -48,7 +48,7 @@ function proxyHopsFromEnv(raw: string | undefined): number {
 const app = buildApp({
   store,
   port,
-  liveProofHash: env.EVENLANE_LIVE_PROOF_HASH || null,
+  corsOrigins: (env.CORS_ORIGINS ?? "").split(","),
   webDist: env.WEB_DIST ?? "./apps/web/dist",
   logger: true,
   trustProxy: proxyHopsFromEnv(env.TRUST_PROXY),

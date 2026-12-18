@@ -22,7 +22,8 @@ export { HttpError } from "./payments.ts";
 export type AppOptions = PaymentOptions & {
   store: Store;
   port: FiberPort;
-  liveProofHash?: string | null;
+  /** Browser origins allowed to call the API from another host (the Netlify frontend). */
+  corsOrigins?: string[];
   webDist?: string | null;
   logger?: boolean;
   /** Trust X-Forwarded-For (set behind a proxy such as Railway) so rate limits apply per client. */
@@ -124,6 +125,22 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
     return reply.status(500).send({ error: "INTERNAL", message: "Something went wrong on the hub." });
   });
 
+  // CORS for the separately hosted frontend: only the listed origins, API routes only.
+  const corsOrigins = new Set((opts.corsOrigins ?? []).map((o) => o.trim().replace(/\/$/, "")).filter(Boolean));
+  app.addHook("onRequest", async (req, reply) => {
+    const origin = req.headers.origin;
+    if (!origin || !req.url.startsWith("/api/") || !corsOrigins.has(origin)) return;
+    reply.header("access-control-allow-origin", origin);
+    reply.header("vary", "origin");
+    reply.header("access-control-expose-headers", "etag");
+    if (req.method === "OPTIONS") {
+      reply.header("access-control-allow-methods", "GET, POST, OPTIONS");
+      reply.header("access-control-allow-headers", "authorization, content-type, if-none-match");
+      reply.header("access-control-max-age", "600");
+      return reply.status(204).send();
+    }
+  });
+
   app.addHook("onSend", async (req, reply, payload) => {
     if (req.url.startsWith("/api/")) reply.header("cache-control", "no-store");
     return payload;
@@ -177,7 +194,9 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
   // Registered as a plugin so helmet and the rate limiter (registered above) wrap every route.
   app.register(async (api) => {
 
-    api.get("/api/health", async () => ({ ok: true, fiberMode: port.mode, liveProofHash: opts.liveProofHash || null }));
+    api.get("/api/health", async () => ({ ok: true, fiberMode: port.mode, network: "testnet" }));
+
+    api.get("/api/stats", async () => store.stats());
 
     api.post("/api/trips", strict, async (req, reply) => {
       const body = parse(CreateTripBody, req.body);

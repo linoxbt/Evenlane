@@ -112,7 +112,7 @@ export default function TripPage({ health }: { health: Health | null }) {
           tripId={tripId}
           obligation={paying}
           creditor={names.get(paying.toMemberId) ?? "them"}
-          mode={health?.fiberMode ?? "mock"}
+          
           onClose={() => {
             setPaying(null);
             load();
@@ -409,7 +409,7 @@ function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: str
                       <span className="num">{formatMinor(o.amountMinor)}</span>
                       {o.status === "paid" ? (
                         paid ? (
-                          <span className="paid-tag" title={paid.paymentHash ?? ""}>Paid{paid.mode === "mock" ? " (mock)" : ""}</span>
+                          <span className="paid-tag" title={paid.paymentHash ?? ""}>Paid</span>
                         ) : (
                           <span className="paid-tag" title="Cancelled out against what they owe you. No payment needed.">Cancelled out</span>
                         )
@@ -473,7 +473,7 @@ function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
               {p.paymentHash && (
                 <div className="hash-line">
                   <code className="mono">{short(p.paymentHash, 14, 10)}</code>
-                  {p.mode === "mock" ? <span className="tag mock">mock</span> : <span className="tag live">fiber testnet</span>}
+                  <span className="tag live">fiber testnet</span>
                   <CopyButton text={p.paymentHash} />
                 </div>
               )}
@@ -534,7 +534,7 @@ function LeaveTab({ view, onLeft }: { view: TripView; onLeft: () => void }) {
 type Stage = "confirm" | "paying" | "done" | "failed" | "waiting";
 const POLL_GIVE_UP_MS = 10 * 60_000;
 
-function PayPanel({ tripId, obligation, creditor, mode, onClose }: { tripId: string; obligation: Obligation; creditor: string; mode: "mock" | "live"; onClose: () => void }) {
+function PayPanel({ tripId, obligation, creditor, onClose }: { tripId: string; obligation: Obligation; creditor: string; onClose: () => void }) {
   const [stage, setStage] = useState<Stage>("confirm");
   const [payment, setPayment] = useState<Payment | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -598,7 +598,7 @@ function PayPanel({ tripId, obligation, creditor, mode, onClose }: { tripId: str
   const succeeded = payment?.status === "succeeded";
   const steps = [
     { label: `Invoice from ${creditor}'s node`, done: !!payment?.invoiceAddress || succeeded },
-    { label: mode === "live" ? "Sending over Fiber" : "Sending (simulated)", done: succeeded },
+    { label: "Sending over Fiber", done: succeeded },
     { label: "Settled", done: succeeded },
   ];
   const activeStep = stage === "paying" ? steps.findIndex((x) => !x.done) : -1;
@@ -623,7 +623,7 @@ function PayPanel({ tripId, obligation, creditor, mode, onClose }: { tripId: str
           <div className="pay-amount">
             <span className="num">{amount}</span> <span>CKB</span>
           </div>
-          <p className="small">{mode === "live" ? "Sent from your Fiber node to theirs on CKB testnet." : "Simulated payment. This deployment runs in mock mode."}</p>
+          <p className="small">Sent from your Fiber node to theirs on CKB testnet.</p>
         </div>
 
         {stage === "confirm" && (
@@ -656,7 +656,7 @@ function PayPanel({ tripId, obligation, creditor, mode, onClose }: { tripId: str
         {payment?.paymentHash && (
           <div className={`hash-hero ${stage === "done" ? "ok" : ""}`}>
             <span className="eyebrow">
-              Payment hash {payment.mode === "mock" ? <span className="tag mock">mock</span> : <span className="tag live">fiber testnet</span>}
+              Payment hash <span className="tag live">fiber testnet</span>
             </span>
             <code className="mono">{payment.paymentHash}</code>
             <CopyButton text={payment.paymentHash} label="Copy hash" />
