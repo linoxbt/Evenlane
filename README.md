@@ -6,7 +6,8 @@ Evenlane is a group tab. One person pays the merchant and adds the receipt. Even
 
 Built for *Show Me the Use Case: Fiber Network Product Hackathon* (CKB testnet).
 
-- Hosted demo (**live** Fiber testnet payments, no login): https://evenlane-production.up.railway.app
+- App (**live** Fiber testnet payments, no login): https://evenlane.netlify.app
+- API and the two Fiber nodes: https://evenlane-production.up.railway.app (Railway; also serves the same app)
 - Product rationale: [docs/pmf.md](docs/pmf.md)
 - Submission write-up: [SUBMISSION.md](SUBMISSION.md)
 - Build contract: [docs/SPEC.md](docs/SPEC.md)
