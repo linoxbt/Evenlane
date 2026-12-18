@@ -168,3 +168,12 @@ test("the member map file is re-read only when it changes", async () => {
   assert.deepEqual(roles(), [["ada", "payee"], ["bao", "payer"], ["cho", "payer"]]);
   assert.throws(() => fiberPortFromEnv({ FIBER_MODE: "live", EVENLANE_PAYER_RPC_URL: PAYER, EVENLANE_PAYEE_RPC_URL: PAYEE, EVENLANE_MAX_PAYMENT_MINOR: "1.5" }));
 });
+
+test("auto binding: unmapped members fall back to autoRole; two guests on one node get SAME_NODE", async () => {
+  stubNode((m) => (m === "node_info" ? { result: { pubkey: "02" + "cd".repeat(32) } } : { result: { channels: [] } }));
+  const roles: Record<string, "payer" | "payee"> = { org: "payee", g1: "payer", g2: "payer" };
+  const lp = port({ memberRoles: () => new Map(), autoRole: (id) => roles[id] });
+  assert.match(await lp.payerNodeFor("g1"), /^payer:/);
+  await assert.rejects(lp.checkRoute({ debtorMemberId: "g1", creditorMemberId: "g2", amountMinor: "5" }), (e: FiberError) => e.code === "SAME_NODE" && e.notSent);
+  await assert.rejects(lp.checkRoute({ debtorMemberId: "nobody", creditorMemberId: "org", amountMinor: "5" }), { code: "MEMBER_NODE_UNBOUND" });
+});

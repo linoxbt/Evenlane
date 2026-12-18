@@ -15,6 +15,7 @@ export type FiberPayResult = {
 /** Safe, user-facing text per error code. Never contains node URLs or raw node output. */
 const PUBLIC_MESSAGES: Record<string, string> = {
   MEMBER_NODE_UNBOUND: "This person has no Fiber node connected to Evenlane yet.",
+  SAME_NODE: "In this demo every payment goes between the tab's organizer and a guest, over the two demo Fiber nodes. A guest can't pay another guest yet.",
   CHANNEL_NOT_READY: "There is no open Fiber channel between your node and theirs yet.",
   INSUFFICIENT_BALANCE: "Your Fiber channel does not have enough balance for this payment.",
   PAYMENT_TOO_LARGE: "This payment is above the limit set for this hub.",
@@ -171,6 +172,8 @@ export type LiveConfig = {
   payee: NodeConf;
   /** memberId -> role. Re-read on each call so the demo can bind members without a restart. */
   memberRoles: () => Map<string, "payer" | "payee">;
+  /** Fallback for members not in the map (the public demo binds by rule, e.g. organizer = payee). */
+  autoRole?: (memberId: string) => "payer" | "payee" | undefined;
   /** Largest single payment this hub will send, in minor units. */
   maxPaymentMinor?: bigint;
   log?: (msg: string) => void;
@@ -199,7 +202,7 @@ export class LiveFiberPort implements FiberPort {
   }
 
   private nodeFor(memberId: string): { role: "payer" | "payee"; node: NodeConf } {
-    const role = this.cfg.memberRoles().get(memberId);
+    const role = this.cfg.memberRoles().get(memberId) ?? this.cfg.autoRole?.(memberId);
     if (!role) throw new FiberError("MEMBER_NODE_UNBOUND", `Member ${memberId} has no Fiber node bound on this hub.`, 409, { notSent: true });
     return { role, node: role === "payer" ? this.cfg.payer : this.cfg.payee };
   }
@@ -238,7 +241,7 @@ export class LiveFiberPort implements FiberPort {
     if (amount > cap) throw new FiberError("PAYMENT_TOO_LARGE", `Payment ${amount} is above the hub cap ${cap}.`, 422, { notSent: true });
     const debtor = this.nodeFor(input.debtorMemberId);
     const creditor = this.nodeFor(input.creditorMemberId);
-    if (debtor.role === creditor.role) throw new FiberError("MEMBER_NODE_UNBOUND", "Debtor and creditor are bound to the same node.", 409, { notSent: true });
+    if (debtor.role === creditor.role) throw new FiberError("SAME_NODE", "Debtor and creditor are bound to the same node.", 409, { notSent: true });
     const peer = await this.pubkey(creditor.role);
     // Short timeout: this runs while the person waits for the Pay button to answer.
     const res = await rpc<any>(debtor.node, "list_channels", { pubkey: peer }, 10_000);
@@ -369,7 +372,7 @@ export class LiveFiberPort implements FiberPort {
   }
 }
 
-export function fiberPortFromEnv(env = process.env): FiberPort {
+export function fiberPortFromEnv(env = process.env, opts: { autoRole?: (memberId: string) => "payer" | "payee" | undefined } = {}): FiberPort {
   const mode = (env.FIBER_MODE ?? "mock").toLowerCase();
   if (mode !== "live") return new MockFiberPort();
   const need = (k: string) => {
@@ -398,6 +401,7 @@ export function fiberPortFromEnv(env = process.env): FiberPort {
     payer: { url: need("EVENLANE_PAYER_RPC_URL"), biscuit: env.EVENLANE_PAYER_BISCUIT || undefined },
     payee: { url: need("EVENLANE_PAYEE_RPC_URL"), biscuit: env.EVENLANE_PAYEE_BISCUIT || undefined },
     memberRoles: () => new Map([...fromEnv, ...fileMap()]),
+    autoRole: opts.autoRole,
     maxPaymentMinor: max ? BigInt(max) : undefined,
   });
 }
