@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import type { Obligation, Payment, PublicMember, TripView } from "@evenlane/shared";
 import { formatMinor, parseDisplayAmount } from "@evenlane/ledger";
-import { api, ApiError, getToken, savedTrips } from "./api.ts";
+import { api, ApiError, forget, getToken, savedTrips, type JoinPreview } from "./api.ts";
 
 type Health = { fiberMode: "mock" | "live"; liveProofHash: string | null };
+/** Where the real testnet payment is written up (fnn version, channel, hashes, get_payment output). */
+const PROOF_URL = "https://github.com/linoxbt/Evenlane/blob/main/docs/demo-notes.md";
 
 export function App() {
   const [health, setHealth] = useState<Health | null>(null);
@@ -31,10 +33,14 @@ export function App() {
         </Routes>
       </main>
       <footer className="foot">
-        Shares settle peer to peer over the Fiber Network on CKB testnet. Evenlane never holds your money.
+        {health?.fiberMode === "live" ? (
+          <>Each share is a Fiber payment from the debtor's node to the payer's node on CKB testnet. Evenlane keeps the tab and never pools money. In this demo the hub drives both demo nodes.</>
+        ) : (
+          <>This deployment simulates payments (mock mode), so no money moves here. The real Fiber testnet payment is shown in the video and written up in the demo notes.</>
+        )}
         {health?.fiberMode === "mock" && health.liveProofHash && (
           <div className="proof">
-            Live testnet proof: <code>{health.liveProofHash}</code>
+            Live testnet proof: <a href={PROOF_URL} target="_blank" rel="noreferrer"><code>{health.liveProofHash}</code></a>
           </div>
         )}
       </footer>
@@ -45,12 +51,20 @@ export function App() {
 function ModeBadge({ health }: { health: Health | null }) {
   if (!health) return null;
   const live = health.fiberMode === "live";
-  return (
-    <span className={`mode ${live ? "live" : "mock"}`} title={live ? "Payments go over real Fiber testnet channels" : "Payments are simulated on this deployment"}>
+  const badge = (
+    <span className={`mode ${live ? "live" : "mock"}`} title={live ? "Payments go over real Fiber testnet channels" : "Payments are simulated on this deployment. Tap for the live testnet proof."}>
       <span className="dot" />
       {live ? "LIVE · testnet" : "MOCK"}
     </span>
   );
+  if (!live && health.liveProofHash) {
+    return (
+      <a href={PROOF_URL} target="_blank" rel="noreferrer" className="mode-link" aria-label="Mock mode. Open the live testnet proof">
+        {badge}
+      </a>
+    );
+  }
+  return badge;
 }
 
 // ---------------- helpers ----------------
@@ -98,6 +112,8 @@ function Notice({ title, children }: { title: string; children: ReactNode }) {
 }
 
 const errMsg = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : "Something went wrong.");
+/** Stored payment errors look like "CODE: sentence"; show the sentence. */
+const friendlyError = (s: string) => s.replace(/^[A-Z_]+:\s*/, "");
 
 // ---------------- home ----------------
 
@@ -129,6 +145,9 @@ function Home() {
     setBusy("join");
     setError(null);
     try {
+      // Already in this tab on this device? Open it instead of joining twice.
+      const preview = await api.joinPreview(code);
+      if (getToken(preview.tripId)) return nav(`/t/${preview.tripId}`);
       const r = await api.joinTrip(code, joinName);
       nav(`/t/${r.trip.id}`);
     } catch (err) {
@@ -206,7 +225,7 @@ function Home() {
 function JoinLink() {
   const { code = "" } = useParams();
   const nav = useNavigate();
-  const [preview, setPreview] = useState<{ tripName: string; members: string[] } | null>(null);
+  const [preview, setPreview] = useState<JoinPreview | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -226,6 +245,14 @@ function JoinLink() {
       setError(errMsg(err));
       setBusy(false);
     }
+  }
+
+  if (preview && getToken(preview.tripId)) {
+    return (
+      <Notice title="You're already in this tab">
+        This device already has a place in <b>{preview.tripName}</b>. <Link to={`/t/${preview.tripId}`}>Open the tab</Link>.
+      </Notice>
+    );
   }
 
   return (
@@ -252,6 +279,8 @@ function TripPage({ health }: { health: Health | null }) {
   const [view, setView] = useState<TripView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [paying, setPaying] = useState<Obligation | null>(null);
+  const [gone, setGone] = useState<string | null>(null);
+  const nav = useNavigate();
   const token = getToken(tripId);
 
   const load = useCallback(async () => {
@@ -259,17 +288,24 @@ function TripPage({ health }: { health: Health | null }) {
       setView(await api.trip(tripId));
       setError(null);
     } catch (e) {
+      // The token no longer works (left the tab, or the hub was reset): stop polling and say so.
+      if (e instanceof ApiError && e.status === 401) {
+        forget(tripId);
+        setGone(e.message);
+        return;
+      }
       setError(errMsg(e));
     }
   }, [tripId]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || gone) return;
     load();
     const t = setInterval(() => document.visibilityState === "visible" && load(), 4000);
     return () => clearInterval(t);
-  }, [load, token]);
+  }, [load, token, gone]);
 
+  if (gone) return <Notice title="You're no longer in this tab">{gone} <Link to="/">Back to your tabs</Link>.</Notice>;
   if (!token)
     return (
       <Notice title="Not signed in to this tab here">
@@ -288,7 +324,7 @@ function TripPage({ health }: { health: Health | null }) {
         <p className="eyebrow">Tab · testnet CKB</p>
         <h1>{view.trip.name}</h1>
         <div className="chips">
-          {view.members.map((m) => (
+          {view.members.filter((m) => !m.leftAt).map((m) => (
             <span key={m.id} className={`chip ${m.id === view.me.id ? "me" : ""}`}>{m.displayName}{m.id === view.me.id ? " (you)" : ""}</span>
           ))}
         </div>
@@ -308,6 +344,11 @@ function TripPage({ health }: { health: Health | null }) {
       <Obligations view={view} nameOf={nameOf} onPay={setPaying} />
 
       <Payments view={view} nameOf={nameOf} />
+
+      <LeaveTab
+        view={view}
+        onLeft={() => nav("/", { replace: true })}
+      />
 
       {paying && (
         <PayPanel
@@ -365,7 +406,7 @@ function Position({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
               ))}
             </ul>
           )}
-          <p className="muted small">Netted view: debts in both directions between two people cancel out. Shares are paid one receipt at a time below.</p>
+          <p className="muted small">Debts in both directions between two people cancel out automatically, so what is left to pay matches this summary. Each remaining share is paid below.</p>
         </>
       )}
     </section>
@@ -377,26 +418,30 @@ function ReceiptForm({ view, onAdded }: { view: TripView; onAdded: () => void })
   const [amount, setAmount] = useState("");
   const [mode, setMode] = useState<"equal" | "exact">("equal");
   const [exact, setExact] = useState<Record<string, string>>({});
+  /** Equal split: members left out of this receipt (everyone shares by default). */
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const alone = view.members.length < 2;
+  const people = view.members.filter((m) => !m.leftAt);
+  const sharing = people.filter((m) => !excluded.has(m.id));
+  const alone = people.length < 2;
 
   const preview = useMemo(() => {
     try {
       const total = BigInt(parseDisplayAmount(amount || "0"));
       if (mode === "exact") {
         let sum = 0n;
-        for (const m of view.members) sum += BigInt(parseDisplayAmount(exact[m.id] || "0"));
+        for (const m of people) sum += BigInt(parseDisplayAmount(exact[m.id] || "0"));
         const left = total - sum;
         return left === 0n ? "Shares add up." : left > 0n ? `${formatMinor(left.toString())} CKB still to assign.` : `${formatMinor((-left).toString())} CKB too much.`;
       }
-      if (total === 0n) return null;
-      const n = BigInt(view.members.length);
-      return `About ${formatMinor((total / n).toString())} CKB each, exact to the shannon.`;
+      if (total === 0n || sharing.length === 0) return null;
+      const n = BigInt(sharing.length);
+      return `About ${formatMinor((total / n).toString())} CKB each for ${sharing.length} ${sharing.length === 1 ? "person" : "people"}, exact to the shannon.`;
     } catch {
       return null;
     }
-  }, [amount, mode, exact, view.members]);
+  }, [amount, mode, exact, people, sharing]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -408,19 +453,24 @@ function ReceiptForm({ view, onAdded }: { view: TripView; onAdded: () => void })
       return setError(errMsg(err));
     }
     let shares: { memberId: string; amountMinor: string }[] | undefined;
+    let participants: string[] | undefined;
     if (mode === "exact") {
       try {
-        shares = view.members.map((m) => ({ memberId: m.id, amountMinor: parseDisplayAmount(exact[m.id] || "0") }));
+        shares = people.map((m) => ({ memberId: m.id, amountMinor: parseDisplayAmount(exact[m.id] || "0") }));
       } catch (err) {
         return setError(errMsg(err));
       }
+    } else {
+      if (sharing.length === 0) return setError("Pick at least one person to share this receipt.");
+      if (excluded.size > 0) participants = sharing.map((m) => m.id);
     }
     setBusy(true);
     try {
-      await api.addReceipt(view.trip.id, { totalMinor, memo, splitMode: mode, shares });
+      await api.addReceipt(view.trip.id, { totalMinor, memo, splitMode: mode, shares, participants });
       setMemo("");
       setAmount("");
       setExact({});
+      setExcluded(new Set());
       onAdded();
     } catch (err) {
       setError(errMsg(err));
@@ -450,9 +500,29 @@ function ReceiptForm({ view, onAdded }: { view: TripView; onAdded: () => void })
             <button type="button" role="radio" aria-checked={mode === "equal"} className={mode === "equal" ? "on" : ""} onClick={() => setMode("equal")}>Split equally</button>
             <button type="button" role="radio" aria-checked={mode === "exact"} className={mode === "exact" ? "on" : ""} onClick={() => setMode("exact")}>Exact amounts</button>
           </div>
+          {mode === "equal" && (
+            <fieldset className="who">
+              <legend className="muted small">Who shares this?</legend>
+              {people.map((m: PublicMember) => (
+                <label key={m.id} className="who-row">
+                  <input
+                    type="checkbox"
+                    checked={!excluded.has(m.id)}
+                    onChange={(e) => {
+                      const next = new Set(excluded);
+                      if (e.target.checked) next.delete(m.id);
+                      else next.add(m.id);
+                      setExcluded(next);
+                    }}
+                  />
+                  <span>{m.id === view.me.id ? `${m.displayName} (you)` : m.displayName}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           {mode === "exact" && (
             <div className="exact">
-              {view.members.map((m: PublicMember) => (
+              {people.map((m: PublicMember) => (
                 <label key={m.id} className="exact-row">
                   <span>{m.id === view.me.id ? `${m.displayName} (you)` : m.displayName}</span>
                   <input value={exact[m.id] ?? ""} onChange={(e) => setExact({ ...exact, [m.id]: e.target.value })} placeholder="0" inputMode="decimal" className="num" />
@@ -495,14 +565,26 @@ function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: str
                 {obs.map((o) => {
                   const mine = o.fromMemberId === view.me.id;
                   const paid = paidHash.get(o.id);
+                  const offset = BigInt(o.offsetMinor ?? "0");
+                  const left = BigInt(o.amountMinor) - BigInt(o.settledMinor);
                   return (
                     <li key={o.id} className={`ob ${o.status}`}>
                       <span>
                         {nameOf(o.fromMemberId)} → {nameOf(o.toMemberId)}
+                        {offset > 0n && (
+                          <span className="muted small block">
+                            {formatMinor(offset.toString())} cancelled out against a debt the other way
+                            {o.status === "open" ? `, ${formatMinor(left.toString())} left` : ""}
+                          </span>
+                        )}
                       </span>
                       <span className="num">{formatMinor(o.amountMinor)}</span>
                       {o.status === "paid" ? (
-                        <span className="paid-tag" title={paid?.paymentHash ?? ""}>Paid{paid?.mode === "mock" ? " (mock)" : ""}</span>
+                        paid ? (
+                          <span className="paid-tag" title={paid.paymentHash ?? ""}>Paid{paid.mode === "mock" ? " (mock)" : ""}</span>
+                        ) : (
+                          <span className="paid-tag" title="Cancelled out against what they owe you. No payment needed.">Cancelled out</span>
+                        )
                       ) : pending.has(o.id) ? (
                         <span className="pending-tag">Paying…</span>
                       ) : mine ? (
@@ -523,7 +605,7 @@ function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: str
 }
 
 function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => string }) {
-  const done = view.payments.filter((p) => p.status !== "pending");
+  const done = view.payments;
   if (done.length === 0) return null;
   const obs = new Map(view.obligations.map((o) => [o.id, o] as const));
   return (
@@ -538,7 +620,7 @@ function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
                 <span>
                   {o ? `${nameOf(o.fromMemberId)} → ${nameOf(o.toMemberId)}` : "Payment"} · <span className="num">{ckb(p.amountMinor)}</span>
                 </span>
-                <span className={`status ${p.status}`}>{p.status === "succeeded" ? "Settled" : "Failed"}</span>
+                <span className={`status ${p.status}`}>{p.status === "succeeded" ? "Settled" : p.status === "pending" ? "Checking" : "Failed"}</span>
               </div>
               {p.paymentHash && (
                 <div className="hash-line">
@@ -547,7 +629,9 @@ function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
                   <CopyButton text={p.paymentHash} />
                 </div>
               )}
-              {p.status === "failed" && p.error && <p className="muted small">{p.error}</p>}
+              {p.status === "failed" && p.error && <p className="muted small">{friendlyError(p.error)}</p>}
+              {p.status === "succeeded" && p.error && <p className="muted small">{friendlyError(p.error)}</p>}
+              {p.status === "pending" && <p className="muted small">Waiting for the Fiber node to confirm. This updates by itself.</p>}
             </li>
           );
         })}
@@ -556,62 +640,123 @@ function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
   );
 }
 
+function LeaveTab({ view, onLeft }: { view: TripView; onLeft: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const me = view.me.id;
+  const open = view.obligations.some((o) => o.status === "open" && (o.fromMemberId === me || o.toMemberId === me));
+  return (
+    <section className="leave">
+      {!confirm ? (
+        <button type="button" className="btn ghost small" onClick={() => setConfirm(true)}>Leave this tab</button>
+      ) : open ? (
+        <p className="muted small">You can leave once everything you owe and are owed here is settled.</p>
+      ) : (
+        <div className="leave-confirm">
+          <span className="small">Leave {view.trip.name}? Your name stays on past receipts.</span>
+          <button
+            type="button"
+            className="btn small"
+            onClick={async () => {
+              try {
+                await api.leave(view.trip.id);
+                onLeft();
+              } catch (e) {
+                setError(errMsg(e));
+              }
+            }}
+          >
+            Leave
+          </button>
+          <button type="button" className="btn ghost small" onClick={() => setConfirm(false)}>Cancel</button>
+        </div>
+      )}
+      <ErrorLine error={error} />
+    </section>
+  );
+}
+
 // ---------------- pay panel ----------------
 
-type Stage = "confirm" | "paying" | "done" | "failed";
+type Stage = "confirm" | "paying" | "done" | "failed" | "waiting";
+const POLL_GIVE_UP_MS = 10 * 60_000;
 
 function PayPanel({ tripId, obligation, creditor, mode, onClose }: { tripId: string; obligation: Obligation; creditor: string; mode: "mock" | "live"; onClose: () => void }) {
   const [stage, setStage] = useState<Stage>("confirm");
   const [payment, setPayment] = useState<Payment | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
+  const [note, setNote] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => () => void (alive.current = false), []);
   const amount = formatMinor((BigInt(obligation.amountMinor) - BigInt(obligation.settledMinor)).toString());
 
-  useEffect(() => {
-    if (stage !== "paying") return;
-    const t = setInterval(() => setTick((x) => x + 1), 700);
-    return () => clearInterval(t);
-  }, [stage]);
+  function finish(p: Payment) {
+    setPayment(p);
+    if (p.status === "succeeded") setStage("done");
+    else if (p.status === "failed") {
+      setStage("failed");
+      setError(p.error ? friendlyError(p.error) : "The payment didn't go through.");
+    }
+  }
 
   async function pay() {
     setStage("paying");
     setError(null);
+    setNote(null);
+    let p: Payment;
     try {
-      const r = await api.pay(tripId, obligation.id);
-      let p = r.data.payment;
-      setPayment(p);
-      while (p.status === "pending" && alive.current) {
-        await new Promise((res) => setTimeout(res, 2000));
-        p = await api.payment(tripId, p.id);
-        setPayment(p);
-      }
-      setStage(p.status === "succeeded" ? "done" : "failed");
-      if (p.status === "failed") setError(p.error);
+      p = (await api.pay(tripId, obligation.id)).data.payment;
     } catch (e) {
-      const body = (e as ApiError).body;
-      if (body?.payment) setPayment(body.payment);
-      setError(errMsg(e));
+      const err = e as ApiError;
+      if (err.body?.payment) setPayment(err.body.payment);
       setStage("failed");
+      setError(
+        err.code === "NETWORK" || err.code === "TIMEOUT"
+          ? "The connection dropped while starting the payment. Close this and check the tab: it shows whether a payment is in flight. Paying again is safe; Evenlane never sends the same share twice."
+          : errMsg(e),
+      );
+      return;
+    }
+    finish(p);
+    // Still going: poll the hub (which asks the node) until there is a final answer.
+    const startedAt = Date.now();
+    let delay = 2000;
+    while (p.status === "pending" && alive.current) {
+      if (Date.now() - startedAt > POLL_GIVE_UP_MS) {
+        setStage("waiting");
+        return;
+      }
+      await new Promise((res) => setTimeout(res, delay));
+      if (!alive.current) return;
+      try {
+        p = await api.payment(tripId, p.id);
+        setNote(null);
+        delay = 2000;
+        finish(p);
+      } catch {
+        // A network blip is not a failed payment. Keep checking, more slowly.
+        setNote("Connection hiccup. Still checking…");
+        delay = Math.min(delay * 2, 15_000);
+      }
     }
   }
 
+  const succeeded = payment?.status === "succeeded";
   const steps = [
-    { label: `Invoice from ${creditor}'s node`, done: !!payment?.invoiceAddress || stage === "done" },
-    { label: "Payment sent over Fiber", done: !!payment?.paymentHash && (stage === "done" || payment?.status !== "pending") },
-    { label: "Settled", done: stage === "done" },
+    { label: `Invoice from ${creditor}'s node`, done: !!payment?.invoiceAddress || succeeded },
+    { label: mode === "live" ? "Sending over Fiber" : "Sending (simulated)", done: succeeded },
+    { label: "Settled", done: succeeded },
   ];
-  const activeStep = stage === "paying" ? Math.min(Math.floor(tick / 3), 2) : -1;
+  const activeStep = stage === "paying" ? steps.findIndex((x) => !x.done) : -1;
 
   return (
-    <div className="sheet-backdrop" onClick={stage === "paying" ? undefined : onClose}>
+    <div className="sheet-backdrop" onClick={onClose}>
       <div className="sheet" role="dialog" aria-modal="true" aria-label="Pay your share" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
           <h2>Pay {creditor}</h2>
-          {stage !== "paying" && (
-            <button className="btn ghost small" onClick={onClose} aria-label="Close">Close</button>
-          )}
+          <button className="btn ghost small" onClick={onClose} aria-label="Close">
+            {stage === "paying" ? "Close (keeps going)" : "Close"}
+          </button>
         </div>
         <div className="pay-amount">
           <span className="num">{amount}</span> <span>CKB</span>
@@ -623,14 +768,18 @@ function PayPanel({ tripId, obligation, creditor, mode, onClose }: { tripId: str
         )}
 
         {stage !== "confirm" && (
-          <ol className="steps">
-            {steps.map((s, i) => (
-              <li key={s.label} className={s.done ? "done" : stage === "paying" && i === activeStep ? "active" : ""}>
+          <ol className="steps" aria-live="polite">
+            {steps.map((x, i) => (
+              <li key={x.label} className={x.done ? "done" : i === activeStep ? "active" : ""}>
                 <span className="step-dot" />
-                {s.label}
+                {x.label}
               </li>
             ))}
           </ol>
+        )}
+        {note && <p className="muted small center">{note}</p>}
+        {stage === "waiting" && (
+          <p className="muted small center">The node hasn't confirmed yet. It's safe to close this; the tab updates by itself when it does.</p>
         )}
 
         {payment?.invoiceAddress && (

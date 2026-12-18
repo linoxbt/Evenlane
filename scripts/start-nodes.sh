@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Starts the two demo fnn nodes (a = payer, b = payee) in the background.
-# Needs: FNN (path to the fnn binary), nodes/{a,b}/ from scripts/gen-node-keys.ts.
+# Needs: fnn v0.10.1 on PATH (or FNN=/path/to/fnn), nodes/{a,b}/ from scripts/gen-node-keys.ts.
 # FIBER_SECRET_KEY_PASSWORD encrypts each node's ckb/key on first start.
 set -euo pipefail
-FNN="${FNN:-/home/user/nervosnetwork/fiber/target/release/fnn}"
+FNN="${FNN:-fnn}"
+command -v "$FNN" >/dev/null 2>&1 || { echo "fnn not found: build it from nervosnetwork/fiber v0.10.1 and set FNN=/path/to/fnn"; exit 1; }
 export FIBER_SECRET_KEY_PASSWORD="${FIBER_SECRET_KEY_PASSWORD:?set FIBER_SECRET_KEY_PASSWORD}"
 export RUST_LOG="${RUST_LOG:-info}"
 for n in a b; do

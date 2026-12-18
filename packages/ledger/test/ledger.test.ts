@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Obligation } from "@evenlane/shared";
 import {
   splitEqual, splitExact, issueObligations, netEdges, settle, minorToHex, hexToMinor,
-  formatMinor, parseDisplayAmount, LedgerError,
+  formatMinor, parseDisplayAmount, LedgerError, computeOffsets, applyOffset,
 } from "../src/index.ts";
 
 const ADA = "m_ada", BAO = "m_bao", CHO = "m_cho";
@@ -101,4 +101,36 @@ test("display formatting and parsing never use floats", () => {
   assert.equal(parseDisplayAmount(".5"), "50000000");
   assert.throws(() => parseDisplayAmount("0.000000001"), { code: "BAD_AMOUNT" });
   assert.throws(() => parseDisplayAmount("1e3"), { code: "BAD_AMOUNT" });
+});
+
+test("offsets cancel two-way debt so what is left to pay equals the net view", () => {
+  const obs = twoReceipts();
+  const offs = computeOffsets(obs);
+  // ada->bao 100000000 (taxi) cancels against bao->ada 333333333 (dinner)
+  assert.deepEqual(offs.map((o) => o.amountMinor), ["100000000", "100000000"]);
+  const after = obs.map((o) => {
+    const x = offs.find((f) => f.obligationId === o.id);
+    return x ? applyOffset(o, x.amountMinor) : o;
+  });
+  const adaToBao = after.find((o) => o.fromMemberId === ADA && o.toMemberId === BAO)!;
+  assert.equal(adaToBao.status, "paid");
+  assert.equal(adaToBao.offsetMinor, "100000000");
+  const baoToAda = after.find((o) => o.fromMemberId === BAO && o.toMemberId === ADA)!;
+  assert.equal(BigInt(baoToAda.amountMinor) - BigInt(baoToAda.settledMinor), 233333333n);
+  // remaining per direction now equals the netted view, and no further offsets apply
+  assert.deepEqual(computeOffsets(after), []);
+  const net = netEdges(obs).find((e) => e.debtorId === BAO && e.creditorId === ADA)!;
+  assert.equal(net.amountMinor, 233333333n);
+});
+
+test("offsets skip locked obligations and a reversing receipt cancels fully", () => {
+  const a = issueObligations({ tripId: "t", receiptId: "r1", payerId: ADA, shares: new Map([[ADA, 0n], [BAO, 5n]]), createdAt: "a", newId: id });
+  const b = issueObligations({ tripId: "t", receiptId: "r2", payerId: BAO, shares: new Map([[BAO, 0n], [ADA, 5n]]), createdAt: "b", newId: id });
+  assert.deepEqual(computeOffsets([...a, ...b], new Set([a[0].id])), []);
+  const offs = computeOffsets([...a, ...b]);
+  assert.equal(offs.length, 2);
+  for (const o of [...a, ...b]) assert.equal(applyOffset(o, "5").status, "paid");
+  assert.throws(() => applyOffset(a[0], "6"), { code: "BAD_OFFSET" });
+  // a paid obligation cannot then be settled by a payment
+  assert.throws(() => settle(applyOffset(a[0], "5"), "5"), { code: "ALREADY_PAID" });
 });

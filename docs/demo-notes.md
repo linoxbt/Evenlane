@@ -66,6 +66,19 @@ status        Success, fee 0x0
 Node a's channel `remote_balance` then read `0x27bc86aa` = 666666666 shannons: two shares of 333333333.
 sha256(preimage) equals the payment hash, so the hash plus the preimage is a receipt anyone can verify.
 
+### Third live payment, after the payment-safety rewrite
+
+Same flow, run with `scripts/demo-payment.ts` against the rewritten payment engine (pending on unclear outcomes, one pending payment per share, idempotent recording):
+
+```
+trip          Lisbon weekend (audit re-check)
+payment hash  0xe8299a3c43e3172a649ff4eb80e4acc01d62965714f827b142c42775a564b9a1
+amount        333333333 shannons
+status        Success on the payer node, fee 0x0
+```
+
+Node a's channel then read `local_balance` 189000000001 and `remote_balance` 999999999: three shares of 333333333 in total.
+
 ## Where the nodes and this spec differed
 
 - `new_invoice` accepted `final_expiry_delta` (`0x36ee800`, 16 h). The `final_cltv` fallback was not needed.
@@ -80,3 +93,6 @@ sha256(preimage) equals the payment hash, so the hash plus the preimage is a rec
 - API routes live under `/api`; `GET /api/join/:code` adds a public preview (trip name and member names) for the share link.
 - `Payment` carries a `mode` field (`mock` or `live`) so the UI can label mock hashes per payment.
 - `EVENLANE_MEMBER_NODE_MAP_FILE` is re-read on every pay, so the demo binds members without a hub restart.
+- `docker-compose.yml` was removed. No fnn image was verified for v0.10.1, so the supported way to run nodes is `scripts/start-nodes.sh` with a locally built `fnn` (SPEC §17 allows this).
+- Two-way debts are offset automatically (`ObligationsOffset` event), so the Pay button charges the same amount the netted summary shows.
+- `npm audit --omit=dev` reports no vulnerabilities. The remaining advisories come from `@ckb-ccc/core`, a dev dependency used only by `scripts/gen-node-keys.ts` and `scripts/balances.ts`; it is not in the container image.

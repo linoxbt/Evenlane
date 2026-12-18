@@ -4,7 +4,7 @@
 
 ## Project summary
 
-Evenlane is a group tab that settles over Fiber. One person pays the bill and adds the receipt. Evenlane splits it exactly to the shannon, shows everyone a netted "who owes whom", and each person pays their share with one tap. The payment goes straight from their Fiber node to the payer's node, and the payment hash is the receipt. Evenlane keeps the tab, never the money.
+Evenlane is a group tab that settles over Fiber. One person pays the bill and adds the receipt. Evenlane splits it exactly to the shannon, shows everyone a netted "who owes whom", and each person pays their share with one tap. The payment goes from their Fiber node to the payer's node over a channel, and the payment hash is the receipt. Evenlane never holds a balance. (In this demo the hub also drives both demo nodes; see below.)
 
 ## Team
 
@@ -31,37 +31,44 @@ Groups who settle up with each other again and again: flatmates, friends on a tr
 
 **Stack:** TypeScript, Node 22, Fastify, SQLite (`node:sqlite`), React + Vite. Fiber node: fnn v0.10.1 over JSON-RPC.
 
-**Money rules** (`packages/ledger`, pure functions, 9 tests):
+**Money rules** (`packages/ledger`, pure functions, 11 tests):
 - All amounts are integer strings of minor units (shannons); no floats anywhere, including the browser.
 - Equal split by largest remainder: sort member ids, divide, hand out the remainder one shannon at a time. Shares always add up to the receipt. 10 CKB / 3 = 3.33333334 + 3.33333333 + 3.33333333.
 - Exact split with validation (members, no duplicates, must add up, payer included).
-- The payer's own share is never an obligation. Pairwise netting is a read-only view over open obligations.
+- Equal split among a chosen subset ("who shares this?"), for a taxi only two people took.
+- The payer's own share is never an obligation.
+- **Automatic offsets:** when Ada owes Bao and Bao owes Ada, the smaller amount cancels against the larger as soon as the second receipt is added, so the Pay button charges exactly what the netted summary shows. Shares with a payment in progress are left alone.
 
-**Ledger storage** (`apps/hub`): an append-only event log (`TripCreated`, `MemberJoined`, `ReceiptAdded`, `ObligationsIssued`, `PaymentStarted`, `PaymentInvoiced`, `PaymentSettled`, `PaymentFailed`, …). Every write is one SQLite transaction that appends the events and updates the projection tables. A test wipes the projection, replays the log, and checks the result matches. A sweeper settles payments left pending after a crash.
+**Ledger storage** (`apps/hub`): an append-only event log (`TripCreated`, `MemberJoined`, `ReceiptAdded`, `ObligationsIssued`, `PaymentStarted`, `PaymentInvoiced`, `PaymentSettled`, `PaymentFailed`, …). Every write is one SQLite transaction that appends the events and updates the projection tables. A test wipes the projection, replays the log, and checks the result matches. Applying the same event twice changes nothing, and a database rule allows only one pending payment per share. A background sweeper finishes payments left pending after a crash or a dropped connection.
 
 **Fiber** (`packages/fiber-port`, the only module that talks to a node):
 1. Pay checks for a `ChannelReady` channel between the two members' nodes (`list_channels`).
 2. The **creditor's node** creates the invoice: `new_invoice` with the exact amount (hex u128), `currency: Fibt`, a 32-byte random `payment_preimage` we generate, `hash_algorithm: sha256`, and `final_expiry_delta` of 16 h.
 3. The **debtor's node** checks the invoice before paying: `parse_invoice`, and the amount must equal the obligation's remainder, or the payment fails with `AMOUNT_MISMATCH`.
-4. The debtor's node pays: `send_payment` with `max_fee_amount` 1 CKB and a 120 s timeout.
-5. The hub polls `get_payment` until `Success`, then records `PaymentSettled` and marks the obligation paid. The payment hash, which equals sha256(preimage), is shown to both people as the receipt.
+4. The debtor's node pays: `send_payment` with `max_fee_amount` 1 CKB and a 120 s timeout. The hub refuses any single payment above a configurable cap (default 1000 CKB).
+5. The hub polls `get_payment` until `Success`, then records `PaymentSettled` and marks the obligation paid.
+
+**Safe retries.** If `send_payment` times out or the connection drops, the hub does not know whether money moved, so the payment stays *pending* and the hub keeps asking `get_payment`. A payment is only marked failed when the node itself confirms nothing was sent. A second tap on Pay while one is pending is refused, so a share cannot be paid twice. The payment hash, which equals sha256(preimage), is shown to both people as the receipt.
 
 Mock mode implements the same interface with `mock_`-prefixed hashes, so the product works and is testable without a node.
 
-**Tests:** `npm test` runs 17 tests (ledger, Fiber adapter mapping, HTTP flows, replay, pending payments and the sweeper) with no network access.
+**Tests:** `npm test` runs 42 tests with no network access: the money rules and offsets, the live Fiber adapter against a stubbed node (invoice fields, timeouts, rejected payments, error text never leaking node URLs), HTTP flows, replay, concurrent and retried payments, the sweeper, rate limits and security headers.
+
+**Hardening:** security headers and a strict Content Security Policy, per-IP rate limits (tighter on create, join and pay), input caps (u128 amounts, 50 members, 500 receipts per tab), unprivileged container user, clean shutdown on `SIGTERM`.
 
 ## What is fully working and what is mocked
 
 Fully working:
-- Create and join tabs (share link), equal and exact splits, the netted summary, paying a share, the payment history.
-- **Live Fiber payments on CKB testnet.** Two fnn v0.10.1 nodes, a 2000 CKB channel (funding tx `0x0615a108…8925`), and two real payments of 333333333 shannons, hashes `0xb0681bab…df81` and `0x3129f676…31c6`, both `Success` on the payer node. Details: [docs/demo-notes.md](docs/demo-notes.md).
+- Create and join tabs (share link), equal splits (all or some members) and exact splits, automatic offsets, the netted summary, paying a share, the payment history, leaving a tab once your shares are settled.
+- **Live Fiber payments on CKB testnet.** Two fnn v0.10.1 nodes, a 2000 CKB channel (funding tx `0x0615a108…8925`), and three real payments of 333333333 shannons, hashes `0xb0681bab…df81`, `0x3129f676…31c6` and `0xe8299a3c…b9a1` (the last one after the payment-safety rewrite), all `Success` on the payer node. Details: [docs/demo-notes.md](docs/demo-notes.md).
 
 Simulated or simplified, stated plainly:
 - **The hosted URL runs in mock mode.** Its payments are simulated and labelled MOCK.
 - **Both Fiber nodes run on the demo machine, and the hub holds RPC access to both.** In the demo the hub can tell the payer's node to pay. That is a demo topology, not the product: in production each member's own node or wallet signs and the hub only asks.
-- In the live demo only two members (Ada and Bao) have nodes. Cho's share stays open and paying it returns `MEMBER_NODE_UNBOUND`.
+- **The operator binds members to nodes** (the `EVENLANE_MEMBER_NODE_MAP` setting). In the live demo only Ada and Bao are bound. Cho's share stays open and paying it returns `MEMBER_NODE_UNBOUND`. A member can save their own Fiber pubkey, but it is stored only and does not route payments yet.
 - No accounts: a member's access is a token stored on their device. Losing it means joining again.
-- One trip uses one asset (testnet CKB). Shares are paid one receipt at a time, not as a single net payment.
+- One trip uses one asset (testnet CKB). After offsets, each remaining share is paid on its own, not as a single net payment per person.
+- One hub process with one SQLite file. Fine for a demo; a larger deployment would need a shared database.
 
 ## Future roadmap and go-to-market
 

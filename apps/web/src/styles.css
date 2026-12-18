@@ -160,3 +160,16 @@ input:focus { border-color: var(--green-2); box-shadow: 0 0 0 3px rgba(35, 96, 7
 .totals strong { font-size: 15px; white-space: nowrap; }
 .receipt-head .num, .nets .num, .pay-line .num { white-space: nowrap; }
 @media (max-width: 380px) { .totals strong { font-size: 13px; } }
+
+/* audit fixes: proof link on the badge, who-shares picker, offsets, pending payments, leave */
+.mode-link { text-decoration: none; }
+.mode-link:focus-visible .mode { outline: 2px solid var(--amber); outline-offset: 2px; }
+.foot a { color: inherit; }
+.who { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 10px; margin: 0; display: grid; gap: 4px; }
+.who legend { padding: 0 4px; }
+.who-row { display: flex; align-items: center; gap: 10px; font-weight: 500; color: var(--ink); font-size: 15px; padding: 4px 0; }
+.who-row input { width: 20px; height: 20px; margin: 0; accent-color: var(--green-2); flex: none; }
+.block { display: block; font-weight: 400; }
+.status.pending { color: var(--amber); }
+.leave { margin: 22px 0 8px; display: grid; justify-items: center; gap: 8px; text-align: center; }
+.leave-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
