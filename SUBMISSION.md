@@ -54,7 +54,7 @@ Mock mode implements the same interface with `mock_`-prefixed hashes, so the pro
 
 **Tests:** `npm test` runs 42 tests with no network access: the money rules and offsets, the live Fiber adapter against a stubbed node (invoice fields, timeouts, rejected payments, error text never leaking node URLs), HTTP flows, replay, concurrent and retried payments, the sweeper, rate limits and security headers.
 
-**Hardening:** security headers and a strict Content Security Policy, per-IP rate limits (tighter on create, join and pay; the client address is read from the entry the proxy appended, so a forged one is ignored), input caps (u128 amounts, 50 members, 500 receipts per tab), unprivileged container user, clean shutdown on `SIGTERM`.
+**Hardening:** security headers and a strict Content Security Policy, per-IP rate limits (tighter on create, join and pay; counted per client address as reported by the proxy, e.g. Railway's `X-Real-IP`, so forged headers are ignored), input caps (u128 amounts, 50 members, 500 receipts per tab), unprivileged container user, clean shutdown on `SIGTERM`.
 
 ## What is fully working and what is mocked
 

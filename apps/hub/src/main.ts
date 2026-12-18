@@ -39,6 +39,7 @@ const app = buildApp({
   webDist: env.WEB_DIST ?? "./apps/web/dist",
   logger: true,
   trustProxy: proxyHopsFromEnv(env.TRUST_PROXY),
+  clientIpHeader: env.CLIENT_IP_HEADER || undefined,
   rateLimitPerMin: rateLimitFromEnv(env.RATE_LIMIT_PER_MIN),
 });
 

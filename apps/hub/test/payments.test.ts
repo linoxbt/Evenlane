@@ -369,3 +369,12 @@ test("review M1: a forged X-Forwarded-For does not get around the rate limit", a
   assert.equal(ok, 5, "strict routes allow max(5, 50/10) per real client");
   assert.equal(limited, 7);
 });
+
+test("rate limits count per CLIENT_IP_HEADER address when set (Railway's x-real-ip)", async () => {
+  const { call } = setup(new MockFiberPort(), { rateLimitPerMin: 50, clientIpHeader: "x-real-ip" });
+  const post = (ip: string) => call("POST", "/api/trips", { name: "T", displayName: "A" }, undefined, { "x-real-ip": ip });
+  const a = [];
+  for (let i = 0; i < 6; i++) a.push((await post("198.51.100.1")).status);
+  assert.deepEqual(a, [201, 201, 201, 201, 201, 429]);
+  assert.equal((await post("198.51.100.2")).status, 201, "another client has its own bucket");
+});
