@@ -35,3 +35,10 @@ new channel. Only then set `EVENLANE_ALLOW_BUNDLE_UNPACK=1` with a **new** bundl
 | `EVENLANE_PAYMENTS_FROZEN=1` | Pay requests answer 503; nothing is sent. |
 | `EVENLANE_ALLOW_BUNDLE_UNPACK=1` | Allows unpacking `deploy/nodes.bundle.enc` into an empty volume. First deploy only. |
 | `EVENLANE_BACKUP_KEEP` | Boot backups to keep (default 10). |
+
+## Rebalancing
+Guests always pay from the payer node, so its side of the channel drains. Every 10 minutes
+(`EVENLANE_REBALANCE_EVERY_MS`) the hub checks the channel; when the payer side is under 40%
+of capacity, the payee node pays an invoice made by the payer node, moving funds back toward
+half (at most 500 CKB per run). It logs `rebalance` with the balances. `EVENLANE_REBALANCE=0`
+turns it off.

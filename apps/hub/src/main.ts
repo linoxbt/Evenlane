@@ -80,6 +80,27 @@ const app = buildApp({
 const sweep = () => app.payments.sweep().catch((e) => app.log.warn(e, "sweep failed"));
 await sweep();
 const timer = setInterval(sweep, 10_000);
+// Move funds back to the paying node when it runs low (live nodes only; off with EVENLANE_REBALANCE=0).
+let rebalanceTimer: NodeJS.Timeout | undefined;
+if (port instanceof LiveFiberPort && env.EVENLANE_REBALANCE !== "0") {
+  let running = false;
+  let first = true;
+  const rebalance = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const r = await (port as LiveFiberPort).rebalance({ network: (env.EVENLANE_NETWORK as "testnet" | "mainnet") ?? "testnet" });
+      if (r.action !== "none" || first) app.log.info(r, "rebalance");
+      first = false;
+    } catch (e) {
+      app.log.warn(e, "rebalance failed");
+    } finally {
+      running = false;
+    }
+  };
+  setTimeout(rebalance, 30_000);
+  rebalanceTimer = setInterval(rebalance, Number(env.EVENLANE_REBALANCE_EVERY_MS ?? 600_000));
+}
 timer.unref();
 
 const portNum = Number(env.PORT ?? env.HUB_PORT ?? 8787);
@@ -95,6 +116,7 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
     closing = true;
     app.log.info(`${sig}: shutting down`);
     clearInterval(timer);
+    if (rebalanceTimer) clearInterval(rebalanceTimer);
     try {
       await app.close();
       await app.payments.drain(10_000);

@@ -198,3 +198,33 @@ test("parseInvoice reads amount, hash, payee key and expiry; a node parse error 
   stubNode(() => ({ error: { code: -32602, message: "invalid invoice" } }));
   await assert.rejects(port().parseInvoice("nope"), { code: "BAD_INVOICE" });
 });
+
+test("rebalance pays a payer-node invoice from the payee node when the payer side is low", async () => {
+  const PAYER_PK = "02" + "11".repeat(32);
+  const PAYEE_PK = "03" + "22".repeat(32);
+  const ch = (local: bigint, remote: bigint) => ({ channels: [{ channel_id: "0xc1", state: { state_name: "ChannelReady" }, local_balance: "0x" + local.toString(16), remote_balance: "0x" + remote.toString(16), offered_tlc_balance: "0x0" }] });
+  const calls = stubNode((m, _p, url) => {
+    if (m === "node_info") return { result: { pubkey: url === PAYER ? PAYER_PK : PAYEE_PK } };
+    if (m === "list_channels") return { result: url === PAYER ? ch(30_000_000_000n, 170_000_000_000n) : ch(170_000_000_000n, 30_000_000_000n) };
+    if (m === "new_invoice") return { result: { invoice_address: "fibt1rebal", invoice: { data: { payment_hash: HASH } } } };
+    if (m === "send_payment") return { result: { payment_hash: HASH, status: "Success" } };
+    return { result: {} };
+  });
+  const r = await port().rebalance();
+  assert.equal(r.action, "moved");
+  assert.equal(r.amountMinor, "50000000000"); // half would be 700 CKB; capped at 500 CKB per run
+  const inv = calls.find((c) => c.method === "new_invoice")!;
+  assert.equal(inv.url, PAYER);
+  assert.equal(calls.find((c) => c.method === "send_payment")!.url, PAYEE);
+});
+
+test("rebalance does nothing while the payer side holds enough", async () => {
+  stubNode((m, _p, url) => {
+    if (m === "node_info") return { result: { pubkey: url === PAYER ? "02aa" : "03bb" } };
+    if (m === "list_channels") return { result: { channels: [{ state: { state_name: "ChannelReady" }, local_balance: "0x" + (120_000_000_000n).toString(16), remote_balance: "0x" + (80_000_000_000n).toString(16) }] } };
+    throw new Error("should not send");
+  });
+  const r = await port().rebalance();
+  assert.equal(r.action, "none");
+  assert.equal(r.reason, "balanced");
+});
