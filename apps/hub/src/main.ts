@@ -4,7 +4,20 @@ import { Store } from "./store.ts";
 
 const env = process.env;
 const store = new Store(env.DATABASE_PATH ?? "./data/evenlane.sqlite");
-const port = fiberPortFromEnv(env);
+// EVENLANE_AUTO_BIND=organizer (public live demo): each tab's organizer is paid on the payee node
+// and every other member pays from the payer node, so nobody has to be bound by hand.
+const autoBind = (env.EVENLANE_AUTO_BIND ?? "").trim().toLowerCase();
+if (autoBind && autoBind !== "organizer") console.error(`[config] EVENLANE_AUTO_BIND=${JSON.stringify(autoBind)} is not supported; use "organizer" or leave it empty`);
+const port = fiberPortFromEnv(env, {
+  autoRole:
+    autoBind === "organizer"
+      ? (memberId) => {
+          const m = store.member(memberId);
+          if (!m) return undefined;
+          return store.members(m.tripId)[0]?.id === memberId ? "payee" : "payer";
+        }
+      : undefined,
+});
 
 if (port instanceof LiveFiberPort) {
   try {

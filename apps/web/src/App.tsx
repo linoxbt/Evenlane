@@ -36,7 +36,7 @@ export function App() {
       </main>
       <footer className="foot">
         {health?.fiberMode === "live" ? (
-          <>Each share is a Fiber payment from the debtor's node to the payer's node on CKB testnet. Evenlane keeps the tab and never pools money. In this demo the hub drives both demo nodes.</>
+          <>Every share settles as a real Fiber payment over a CKB testnet channel. In this hosted demo the tab's organizer is paid on one demo Fiber node and guests pay from the other, and the server drives both nodes for you, so guests pay the organizer (not each other). Testnet CKB only: no real money.</>
         ) : (
           <>This deployment simulates payments (mock mode), so no money moves here. The real Fiber testnet payment is shown in the video and written up in the demo notes.</>
         )}

@@ -30,4 +30,21 @@ case "$db_dir" in
     mkdir -p "$db_dir"
     chown "$uid:$gid" "$db_dir" ;;
 esac
+if [ "${EVENLANE_RUN_NODES:-}" = "1" ]; then
+  # Hosted live mode: unpack the demo node folders onto the volume once, then supervise
+  # fnn (payer + payee) and the hub together as the unprivileged user.
+  nodes_dir="${EVENLANE_NODES_DIR:-/data/fiber}"
+  if [ ! -f "$nodes_dir/a/config.yml" ]; then
+    : "${EVENLANE_NODES_BUNDLE_KEY:?EVENLANE_NODES_BUNDLE_KEY is required to unpack the node bundle}"
+    mkdir -p "$nodes_dir"
+    tmp="$(mktemp)"
+    node /app/scripts/node-bundle.mjs decrypt /app/deploy/nodes.bundle.enc "$tmp"
+    tar xzf "$tmp" -C "$nodes_dir"
+    rm -f "$tmp"
+    echo "evenlane-entrypoint: unpacked demo nodes into $nodes_dir" >&2
+  fi
+  chown -R "$uid:$gid" "$nodes_dir"
+  chmod -R go-rwx "$nodes_dir"
+  exec setpriv --reuid="$uid" --regid="$gid" --init-groups -- /usr/local/bin/evenlane-supervise "$@"
+fi
 exec setpriv --reuid="$uid" --regid="$gid" --init-groups -- "$@"
