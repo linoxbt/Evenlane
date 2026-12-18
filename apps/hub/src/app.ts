@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import { ulid } from "ulid";
 import { ZodError, type ZodType } from "zod";
 import {
-  AddReceiptBody, CreateTripBody, JoinTripBody, MAX_MEMBERS, MAX_RECEIPTS, PayBody,
+  AddReceiptBody, CreateTripBody, DirectInvoiceBody, JoinTripBody, MAX_MEMBERS, MAX_RECEIPTS, PayBody, PaymentProofBody, SetFiberNodeBody,
   type Asset, type Member, type PublicMember, type Receipt, type Trip, type TripView,
 } from "@evenlane/shared";
 import { LedgerError, issueObligations, netEdges, parseMinor, remaining, splitEqual, splitExact } from "@evenlane/ledger";
@@ -251,7 +251,8 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       return {
         paymentHash: p.paymentHash, preimage: p.preimage ?? null, invoiceAddress: p.invoiceAddress, payeePubkey: p.payeePubkey ?? null,
         amountMinor: p.amountMinor, feeMinor: p.feeMinor, settledAt: p.settledAt ?? null, network: opts.network ?? "testnet",
-        custody: p.payerNode ? "hub" : "member",
+        custody: p.mode === "direct" ? "member" : "hub",
+        proofBy: p.proofBy ?? null,
       };
     });
 
@@ -296,9 +297,12 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       };
       const obligations = issueObligations({ tripId: trip.id, receiptId: receipt.id, payerId: member.id, shares, createdAt: receipt.createdAt, newId: ulid });
       if (settlement === "organizer") {
-        const organizerId = store.members(trip.id)[0]?.id;
-        if (obligations.some((o) => o.fromMemberId !== organizerId && o.toMemberId !== organizerId)) {
-          throw new HttpError(422, "GUEST_TO_GUEST", "On this hosted demo every share is settled with the tab's organizer, so a guest can split a receipt only with the organizer.");
+        const all = store.members(trip.id);
+        const organizerId = all[0]?.id;
+        // Debts to someone with their own Fiber node are paid node to node, so any member may owe them.
+        const ownNode = new Set(all.filter((m) => m.fiberPubkey).map((m) => m.id));
+        if (obligations.some((o) => o.fromMemberId !== organizerId && o.toMemberId !== organizerId && !ownNode.has(o.toMemberId))) {
+          throw new HttpError(422, "GUEST_TO_GUEST", "On this hosted demo a guest is paid through the hub's nodes only by the organizer. To be paid by other guests, connect your own Fiber node first.");
         }
       }
       store.append(trip.id, [{ type: "ReceiptAdded", receipt }, { type: "ObligationsIssued", receiptId: receipt.id, obligations }]);
@@ -329,6 +333,39 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       // While this process is driving the payment, the flow itself polls the node.
       if (p.status === "pending" && !payments.inFlight.has(p.id)) return { payment: await payments.check(p) };
       return { payment: p };
+    });
+
+    // ---- members' own Fiber nodes (non-custodial) ----
+
+    /** Connect your own Fiber node (its node_info pubkey), or disconnect it with null. */
+    api.post<{ Params: { tripId: string } }>("/api/trips/:tripId/members/me/fiber-node", strict, async (req) => {
+      const { member, trip } = authTrip(req, req.params.tripId);
+      const body = parse(SetFiberNodeBody, req.body);
+      const key = body.fiberPubkey?.toLowerCase() ?? null;
+      const owedOpenDirect = store.pendingPaymentsForTrip(trip.id).some((p) => p.mode === "direct" && store.obligation(p.obligationId)?.toMemberId === member.id);
+      if (owedOpenDirect && key !== member.fiberPubkey) throw new HttpError(409, "OPEN_INVOICE", "You have an open invoice from your current node. Cancel it or wait for it to be paid first.");
+      if (key !== member.fiberPubkey) store.append(trip.id, [{ type: "MemberPubkeySet", memberId: member.id, fiberPubkey: key }]);
+      return { member: publicMember(store.member(member.id)!) };
+    });
+
+    /** The creditor posts an invoice their own node created for one share. */
+    api.post<{ Params: { tripId: string; obligationId: string } }>("/api/trips/:tripId/obligations/:obligationId/invoice", strict, async (req, reply) => {
+      const { member, trip } = authTrip(req, req.params.tripId);
+      const body = parse(DirectInvoiceBody, req.body);
+      return reply.status(201).send({ payment: await payments.startDirect(trip, member, req.params.obligationId, body.invoice) });
+    });
+
+    /** Either side hands in the payment secret of a direct payment. */
+    api.post<{ Params: { tripId: string; paymentId: string } }>("/api/trips/:tripId/payments/:paymentId/proof", strict, async (req) => {
+      const { member, trip } = authTrip(req, req.params.tripId);
+      const body = parse(PaymentProofBody, req.body);
+      return { payment: payments.submitProof(trip, member, req.params.paymentId, body.preimage) };
+    });
+
+    /** Withdraw an unpaid direct invoice. */
+    api.post<{ Params: { tripId: string; paymentId: string } }>("/api/trips/:tripId/payments/:paymentId/cancel", strict, async (req) => {
+      const { member, trip } = authTrip(req, req.params.tripId);
+      return { payment: payments.cancelDirect(trip, member, req.params.paymentId) };
     });
 
     /** Leave a tab. Only allowed when nothing is open to or from you, so no debt is orphaned. */

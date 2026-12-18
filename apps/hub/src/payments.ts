@@ -15,7 +15,7 @@
 import { ulid } from "ulid";
 import type { LedgerEvent, Member, Payment, Trip } from "@evenlane/shared";
 import { computeOffsets, remaining } from "@evenlane/ledger";
-import { FiberError, hashPreimage, publicFiberMessage, type FiberPayResult, type FiberPort } from "@evenlane/fiber-port";
+import { currencyFor, FiberError, hashPreimage, publicFiberMessage, type FiberPayResult, type FiberPort } from "@evenlane/fiber-port";
 import type { Store } from "./store.ts";
 
 export class HttpError extends Error {
@@ -82,6 +82,10 @@ export class PaymentEngine {
    */
   async start(trip: Trip, member: Member, obligationId: string, expectedAmountMinor?: string): Promise<{ payment: Payment; done: Promise<{ payment: Payment; failure?: Failure }> }> {
     const ob0 = this.checkPayable(trip, member, obligationId, expectedAmountMinor);
+    // A creditor who connected their own node is paid only on that node, never through the hub's nodes.
+    if (this.store.member(ob0.toMemberId)?.fiberPubkey) {
+      throw new HttpError(409, "DIRECT_SHARE", "This person is paid on their own Fiber node. They post an invoice from it, and you pay it from your node.");
+    }
     await this.port.checkRoute({ debtorMemberId: ob0.fromMemberId, creditorMemberId: ob0.toMemberId, amountMinor: remaining(ob0).toString() });
     const payerNode = this.port.payerNodeFor ? await this.port.payerNodeFor(ob0.fromMemberId) : null;
 
@@ -109,6 +113,79 @@ export class PaymentEngine {
       .finally(() => this.inFlight.delete(payment.id));
     this.inFlight.set(payment.id, run);
     return { payment, done };
+  }
+
+  // ---------------- direct (non-custodial) payments ----------------
+  //
+  // The creditor's own Fiber node creates the invoice and its secret. The debtor pays it from their
+  // own node and learns the secret. Either side hands the secret in; the hub only checks that
+  // sha256(secret) is the invoice's payment hash. The hub never holds a key or the money.
+
+  /** The creditor posts an invoice their own node created for one share. */
+  async startDirect(trip: Trip, creditor: Member, obligationId: string, invoice: string): Promise<Payment> {
+    const check = () => {
+      const ob = this.store.obligation(obligationId);
+      if (!ob || ob.tripId !== trip.id) throw new HttpError(404, "NOT_FOUND", "Obligation not found.");
+      if (ob.toMemberId !== creditor.id) throw new HttpError(403, "NOT_CREDITOR", "Only the person who is owed this share can post an invoice for it.");
+      if (!creditor.fiberPubkey) throw new HttpError(409, "NO_NODE", "Connect your own Fiber node first.");
+      if (ob.status === "paid" || remaining(ob) === 0n) throw new HttpError(409, "ALREADY_PAID", "This share is already settled.");
+      if (this.store.paymentsForObligation(ob.id).some((p) => p.status === "pending")) throw new HttpError(409, "PAYMENT_PENDING", "There is already an open payment for this share.");
+      return ob;
+    };
+    const ob0 = check();
+    if (!this.port.parseInvoice) throw new HttpError(501, "NO_PARSER", "This hub cannot read Fiber invoices.");
+    // parse_invoice refuses unsigned invoices; the payee key in it is the node that signed it.
+    const inv = await this.port.parseInvoice(invoice);
+    const owed = remaining(ob0).toString();
+    if (inv.amountMinor !== owed) throw new HttpError(422, "AMOUNT_MISMATCH", `The invoice is for ${inv.amountMinor ?? "no fixed amount"}, but the share is ${owed} shannons. Create an invoice for exactly ${owed}.`);
+    if (inv.currency !== currencyFor(trip.asset)) throw new HttpError(422, "CURRENCY_MISMATCH", `The invoice is for ${inv.currency}; this tab settles in ${currencyFor(trip.asset)}.`);
+    if (inv.payeePubkey !== creditor.fiberPubkey) throw new HttpError(422, "NOT_YOUR_NODE", "That invoice was signed by a different node from the one you connected.");
+    if (inv.expiresAt && Date.parse(inv.expiresAt) < Date.now() + 10 * 60_000) throw new HttpError(422, "INVOICE_EXPIRING", "That invoice expires in under 10 minutes. Create one that lasts longer (for example an hour).");
+    if (this.store.paymentByHashAny(inv.paymentHash)) throw new HttpError(409, "INVOICE_USED", "That invoice was already posted. Create a new one.");
+
+    // No await between this re-check and the insert.
+    const ob = check();
+    if (remaining(ob).toString() !== owed) throw new HttpError(409, "AMOUNT_CHANGED", "The share changed while the invoice was checked. Post a new invoice for the new amount.");
+    const payment: Payment = {
+      id: ulid(), tripId: trip.id, obligationId: ob.id, amountMinor: owed, invoiceAddress: invoice, paymentHash: inv.paymentHash,
+      status: "pending", feeMinor: null, error: null, mode: "direct", createdAt: now(), payerNode: null, payeePubkey: inv.payeePubkey, expiresAt: inv.expiresAt,
+    };
+    try {
+      this.store.append(trip.id, [{ type: "PaymentStarted", payment }]);
+    } catch (e) {
+      if (/UNIQUE|constraint/i.test(String((e as Error).message))) throw new HttpError(409, "PAYMENT_PENDING", "There is already an open payment for this share.");
+      throw e;
+    }
+    return this.store.payment(payment.id)!;
+  }
+
+  /**
+   * Hand in the secret of a direct payment. The debtor learns it by paying; the creditor's node has
+   * it too. A valid secret settles the share, even after the payment was cancelled or expired:
+   * money that moved is always recorded.
+   */
+  submitProof(trip: Trip, member: Member, paymentId: string, preimage: string): Payment {
+    const { p, ob } = this.directPayment(trip, member, paymentId);
+    if (hashPreimage(preimage) !== p.paymentHash!.toLowerCase()) throw new HttpError(422, "BAD_PREIMAGE", "That secret does not match this payment. Copy payment_preimage from get_payment on the node that paid.");
+    return this.record(p.id, { paymentHash: p.paymentHash!, status: "succeeded", feeMinor: null, error: null, preimage: preimage.toLowerCase() }, member.id === ob.fromMemberId ? "payer" : "payee");
+  }
+
+  /** Withdraw an unpaid direct invoice (for example to post a new one). */
+  cancelDirect(trip: Trip, member: Member, paymentId: string): Payment {
+    const { p } = this.directPayment(trip, member, paymentId);
+    if (p.status !== "pending") throw new HttpError(409, "NOT_PENDING", "This payment is no longer open.");
+    this.store.append(trip.id, [{ type: "PaymentFailed", paymentId: p.id, error: "CANCELLED: The invoice was withdrawn. If it was already paid, hand in the payment secret and it still counts." }]);
+    this.autoNet(trip.id);
+    return this.store.payment(p.id)!;
+  }
+
+  private directPayment(trip: Trip, member: Member, paymentId: string) {
+    const p = this.store.payment(paymentId);
+    if (!p || p.tripId !== trip.id) throw new HttpError(404, "NOT_FOUND", "Payment not found.");
+    if (p.mode !== "direct") throw new HttpError(409, "NOT_DIRECT", "Only payments between members' own nodes take a secret by hand.");
+    const ob = this.store.obligation(p.obligationId)!;
+    if (member.id !== ob.fromMemberId && member.id !== ob.toMemberId) throw new HttpError(403, "FORBIDDEN", "Only the two people in this share can do that.");
+    return { p, ob };
   }
 
   private checkPayable(trip: Trip, member: Member, obligationId: string, expectedAmountMinor?: string) {
@@ -189,7 +266,7 @@ export class PaymentEngine {
    * Write the node's answer. Idempotent: a settled payment, or a failed one the node still calls
    * failed, is returned unchanged. A success always wins: money that moved is recorded.
    */
-  record(paymentId: string, r: FiberPayResult): Payment {
+  record(paymentId: string, r: FiberPayResult, by?: "payer" | "payee"): Payment {
     const current = this.store.payment(paymentId)!;
     if (r.status === "pending" || current.status === "succeeded") return current;
     if (current.status === "failed") {
@@ -202,7 +279,7 @@ export class PaymentEngine {
     if (r.preimage && !preimage) this.log.warn({ paymentId }, "node reported a preimage that does not match the payment hash; not stored");
     const ev: LedgerEvent =
       r.status === "succeeded"
-        ? { type: "PaymentSettled", paymentId, paymentHash: hash, feeMinor: r.feeMinor ?? "0", at: now(), preimage }
+        ? { type: "PaymentSettled", paymentId, paymentHash: hash, feeMinor: current.mode === "direct" ? r.feeMinor : r.feeMinor ?? "0", at: now(), preimage, ...(by ? { by } : {}) }
         : { type: "PaymentFailed", paymentId, error: `PAYMENT_FAILED: ${r.error ?? "The Fiber payment failed."}` };
     this.store.append(current.tripId, [ev]);
     return this.store.payment(paymentId)!;
@@ -211,6 +288,7 @@ export class PaymentEngine {
   /** Ask the payer node about one pending payment and record the answer. Never throws. */
   async check(p: Payment): Promise<Payment> {
     if (p.status !== "pending") return p;
+    if (p.mode === "direct") return this.expireDirect(p);
     const age = Date.now() - Date.parse(p.createdAt);
     if (!p.paymentHash) {
       if (age > this.abandonAfterMs && !this.inFlight.has(p.id)) {
@@ -241,6 +319,19 @@ export class PaymentEngine {
     }
   }
 
+  /**
+   * The hub cannot ask other people's nodes, so an unpaid direct invoice is closed an hour after it
+   * expires (it can no longer be paid by then). A secret handed in later still settles the share.
+   */
+  private expireDirect(p: Payment): Payment {
+    const end = p.expiresAt ? Date.parse(p.expiresAt) : Date.parse(p.createdAt) + 24 * 60 * 60_000;
+    if (Date.now() > end + 60 * 60_000) {
+      this.store.append(p.tripId, [{ type: "PaymentFailed", paymentId: p.id, error: "EXPIRED: The invoice expired with no payment secret handed in. If it was paid, hand in the secret and it still counts." }]);
+      this.autoNet(p.tripId);
+    }
+    return this.store.payment(p.id)!;
+  }
+
   /** Long-unresolved payments are flagged (once) so the UI and the operator can see them. */
   private flagIfStuck(p: Payment, age: number): Payment {
     if (p.status !== "pending" || p.needsOperator || age <= this.stuckAfterMs) return p;
@@ -254,7 +345,7 @@ export class PaymentEngine {
     let changed = 0;
     const since = new Date(Date.now() - this.recheckForMs).toISOString();
     for (const p of this.store.failedPaymentsSince(since)) {
-      if (!p.paymentHash || !/^(NOT_SENT|PAYMENT_REJECTED)\b/.test(p.error ?? "")) continue;
+      if (p.mode === "direct" || !p.paymentHash || !/^(NOT_SENT|PAYMENT_REJECTED)\b/.test(p.error ?? "")) continue;
       const last = this.lastRecheck.get(p.id) ?? 0;
       if (Date.now() - last < this.recheckEveryMs) continue;
       this.lastRecheck.set(p.id, Date.now());

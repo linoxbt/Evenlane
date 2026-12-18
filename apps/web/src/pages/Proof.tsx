@@ -80,8 +80,8 @@ export default function Proof() {
             </dl>
             <h3>What this proves</h3>
             <p>
-              The payee's Fiber node created the invoice and its secret; Evenlane never chose it. The payer's node learned the
-              secret only when the payment settled. The invoice is signed by the payee node, so anyone can decode it with a
+              The payee's Fiber node created the invoice and its secret; Evenlane never chose it. A payer's node learns the
+              secret only when the payment settles. The invoice is signed by the payee node, so anyone can decode it with a
               Fiber node (<code>parse_invoice</code>) and see the same hash, amount and payee.
             </p>
             {proof.custody === "hub" ? (
@@ -90,7 +90,10 @@ export default function Proof() {
                 nodes. When members connect their own nodes, the same proof shows money moved between people.
               </p>
             ) : (
-              <p className="muted">The payer paid from their own Fiber node and handed in the secret themselves.</p>
+              <p className="muted">
+                Node to node: the payee's own Fiber node signed the invoice and the payer paid it from their own node. Evenlane never held this money;
+                it only checked the secret, which was handed in by the {proof.proofBy === "payee" ? "payee" : "payer"}.
+              </p>
             )}
           </>
         )}

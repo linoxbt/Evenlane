@@ -93,6 +93,8 @@ export default function TripPage({ health }: { health: Health | null }) {
         </div>
       </section>
 
+      <NodeCard view={view} tripId={tripId} onChange={load} />
+
       <ReceiptForm view={view} onAdded={load} sectionRef={formRef} organizerOnly={health?.settlement === "organizer"} />
 
       <Obligations view={view} nameOf={nameOf} onPay={setPaying} />
@@ -107,7 +109,20 @@ export default function TripPage({ health }: { health: Health | null }) {
         </button>
       )}
 
-      {paying && (
+      {paying && view.members.find((m) => m.id === paying.toMemberId)?.fiberPubkey && (
+        <DirectPanel
+          tripId={tripId}
+          view={view}
+          obligation={paying}
+          nameOf={nameOf}
+          onChange={load}
+          onClose={() => {
+            setPaying(null);
+            load();
+          }}
+        />
+      )}
+      {paying && !view.members.find((m) => m.id === paying.toMemberId)?.fiberPubkey && (
         <PayPanel
           tripId={tripId}
           obligation={paying}
@@ -369,7 +384,9 @@ function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripV
 function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: string) => string; onPay: (o: Obligation) => void }) {
   if (view.receipts.length === 0) return null;
   const pending = new Set(view.payments.filter((p) => p.status === "pending").map((p) => p.obligationId));
+  const pendingDirect = new Set(view.payments.filter((p) => p.status === "pending" && p.mode === "direct").map((p) => p.obligationId));
   const paidHash = new Map(view.payments.filter((p) => p.status === "succeeded").map((p) => [p.obligationId, p] as const));
+  const ownNode = new Set(view.members.filter((m) => m.fiberPubkey).map((m) => m.id));
   return (
     <section className="card">
       <div className="card-head">
@@ -420,10 +437,14 @@ function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: str
                         ) : (
                           <span className="paid-tag" title="Cancelled out against what they owe you. No payment needed.">Cancelled out</span>
                         )
+                      ) : pendingDirect.has(o.id) && (mine || o.toMemberId === view.me.id) ? (
+                        <button className="btn small" onClick={() => onPay(o)}>{mine ? "Pay invoice" : "Invoice sent"}</button>
                       ) : pending.has(o.id) ? (
                         <span className="pending-tag">Paying…</span>
                       ) : mine ? (
                         <button className="btn primary small" onClick={() => onPay(o)}>Pay</button>
+                      ) : o.toMemberId === view.me.id && ownNode.has(view.me.id) ? (
+                        <button className="btn primary small" onClick={() => onPay(o)}>Request</button>
                       ) : (
                         <span className="open-tag">Open</span>
                       )}
@@ -480,7 +501,7 @@ function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
               {p.paymentHash && (
                 <div className="hash-line">
                   <code className="mono">{short(p.paymentHash, 14, 10)}</code>
-                  <span className="tag live">fiber testnet</span>
+                  <span className="tag live">{p.mode === "direct" ? "node to node" : "fiber testnet"}</span>
                   <CopyButton text={p.paymentHash} />
                   {p.status === "succeeded" && <Link className="proof-link" to={`/proof/${p.paymentHash}`}>Proof</Link>}
                 </div>
@@ -686,3 +707,174 @@ function PayPanel({ tripId, obligation, creditor, onClose }: { tripId: string; o
   );
 }
 
+
+// ---------------- your own Fiber node ----------------
+
+function NodeCard({ view, tripId, onChange }: { view: TripView; tripId: string; onChange: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mine = view.me.fiberPubkey;
+
+  async function save(value: string | null) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setNode(tripId, value);
+      setKey("");
+      setOpen(false);
+      onChange();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card node-card">
+      <div className="card-head">
+        <h2>Your Fiber node</h2>
+        <span className={`tag ${mine ? "live" : ""}`}>{mine ? "connected" : "optional"}</span>
+      </div>
+      {mine ? (
+        <>
+          <p className="muted small">
+            You're paid straight to your own node: you post an invoice from it, the other person pays it from theirs, and Evenlane only checks the
+            payment secret. Evenlane never holds this money.
+          </p>
+          <div className="hash-line flush">
+            <code className="mono">{short(mine, 14, 10)}</code>
+            <CopyButton text={mine} />
+            <button className="btn ghost small" disabled={busy} onClick={() => save(null)}>Disconnect</button>
+          </div>
+        </>
+      ) : !open ? (
+        <>
+          <p className="muted small">
+            Run your own Fiber node? Connect it and people pay you node to node, with nobody in the middle holding the money. Without one, shares
+            settle through this hub's demo nodes.
+          </p>
+          <button className="btn small" onClick={() => setOpen(true)}>Connect my node</button>
+        </>
+      ) : (
+        <form
+          className="node-form"
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            save(key.trim().replace(/^0x/, ""));
+          }}
+        >
+          <label>
+            Node public key (the <code>pubkey</code> from <code>node_info</code>)
+            <input className="mono" value={key} onChange={(e) => setKey(e.target.value)} placeholder="02… (66 hex characters)" autoComplete="off" spellCheck={false} />
+          </label>
+          <div className="row-actions">
+            <button className="btn primary small" disabled={busy || !key.trim()}>{busy ? "Saving…" : "Connect"}</button>
+            <button type="button" className="btn ghost small" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+      <ErrorLine error={error} />
+    </section>
+  );
+}
+
+// ---------------- node-to-node payment ----------------
+
+/** JSON-RPC body a person can send to their own fnn node. */
+const rpcCall = (method: string, params: Record<string, unknown>) => JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [params] });
+
+function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { tripId: string; view: TripView; obligation: Obligation; nameOf: (id: string) => string; onChange: () => void; onClose: () => void }) {
+  const [invoice, setInvoice] = useState("");
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const meDebtor = obligation.fromMemberId === view.me.id;
+  const meCreditor = obligation.toMemberId === view.me.id;
+  const ob = view.obligations.find((o) => o.id === obligation.id) ?? obligation;
+  const owed = (BigInt(ob.amountMinor) - BigInt(ob.settledMinor)).toString();
+  const payment = [...view.payments].reverse().find((p) => p.obligationId === ob.id && p.mode === "direct" && (p.status === "pending" || p.status === "succeeded"));
+  const creditor = nameOf(ob.toMemberId);
+  const debtor = nameOf(ob.fromMemberId);
+
+  async function run(fn: () => Promise<unknown>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      onChange();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const newInvoice = rpcCall("new_invoice", { amount: "0x" + BigInt(owed).toString(16), currency: "Fibt", description: `evenlane ${ob.id}`, expiry: "0xe10", hash_algorithm: "sha256" });
+
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-label="Pay node to node" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grip" aria-hidden />
+        <div className="sheet-head">
+          <h2>{meDebtor ? `Pay ${creditor}` : `${debtor} owes you`}</h2>
+          <button className="btn ghost small" onClick={onClose} aria-label="Close">Close</button>
+        </div>
+        <div className={`pay-card ${payment?.status === "succeeded" ? "ok" : ""}`}>
+          <span className="eyebrow">Node to node · CKB testnet</span>
+          <b className="num big">{formatMinor(owed === "0" && payment ? payment.amountMinor : owed)} CKB</b>
+          <span className="muted small">{(owed === "0" && payment ? payment.amountMinor : owed)} shannons. {creditor} is paid on their own Fiber node; Evenlane never holds the money.</span>
+        </div>
+
+        {payment?.status === "succeeded" ? (
+          <p className="settled center">
+            Settled. {payment.paymentHash && <Link to={`/proof/${payment.paymentHash}`}>See the payment proof</Link>}
+          </p>
+        ) : !payment ? (
+          meCreditor ? (
+            <form className="direct-step" onSubmit={(e: FormEvent) => { e.preventDefault(); run(() => api.postInvoice(tripId, ob.id, invoice.trim())); }}>
+              <h3>1. Create an invoice on your node</h3>
+              <p className="muted small">Exactly {owed} shannons, on testnet (Fibt). For example, send this to your node's RPC:</p>
+              <div className="code-block"><code className="mono">{newInvoice}</code><CopyButton text={newInvoice} /></div>
+              <h3>2. Paste the invoice_address</h3>
+              <label>
+                Invoice
+                <input className="mono" value={invoice} onChange={(e) => setInvoice(e.target.value)} placeholder="fibt1…" autoComplete="off" spellCheck={false} />
+              </label>
+              <button className="btn primary wide" disabled={busy || !invoice.trim()}>{busy ? "Checking…" : `Send invoice to ${debtor}`}</button>
+              <p className="muted small">Evenlane checks the invoice is signed by your connected node, for exactly this share, on testnet.</p>
+            </form>
+          ) : (
+            <p className="muted center">Waiting for {creditor} to post an invoice from their node. This updates by itself.</p>
+          )
+        ) : (
+          <div className="direct-step">
+            <h3>{meDebtor ? "1. Pay this invoice from your node" : `Invoice sent to ${debtor}`}</h3>
+            <div className="code-block"><code className="mono">{payment.invoiceAddress}</code><CopyButton text={payment.invoiceAddress ?? ""} label="Copy invoice" /></div>
+            {payment.expiresAt && <p className="muted small">Payable until {new Date(payment.expiresAt).toLocaleString()}.</p>}
+            {meDebtor && (
+              <div className="code-block"><code className="mono">{rpcCall("send_payment", { invoice: payment.invoiceAddress })}</code><CopyButton text={rpcCall("send_payment", { invoice: payment.invoiceAddress })} /></div>
+            )}
+            <h3>{meDebtor ? "2. Hand in the payment secret" : "Paid already? Hand in the secret"}</h3>
+            <p className="muted small">
+              {meDebtor
+                ? "When it succeeds, get_payment on your node returns payment_preimage. Only a node that paid can know it."
+                : `When ${debtor} pays, they hand in the secret. If your node shows the invoice as paid, you can hand it in too.`}
+            </p>
+            <form onSubmit={(e: FormEvent) => { e.preventDefault(); run(() => api.submitProof(tripId, payment.id, secret.trim())); }}>
+              <label>
+                payment_preimage
+                <input className="mono" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="0x… (64 hex characters)" autoComplete="off" spellCheck={false} />
+              </label>
+              <button className="btn primary wide" disabled={busy || !secret.trim()}>{busy ? "Checking…" : "Settle with this secret"}</button>
+            </form>
+            <button className="btn ghost small" disabled={busy} onClick={() => run(() => api.cancelInvoice(tripId, payment.id))}>Withdraw this invoice</button>
+          </div>
+        )}
+        <ErrorLine error={error} />
+      </div>
+    </div>
+  );
+}
