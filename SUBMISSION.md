@@ -19,7 +19,7 @@ Groups who settle up with each other again and again: flatmates, friends on a tr
 
 ## Hosted product interface
 
-- URL: *[fill in after deploy]*
+- URL: https://evenlane-production.up.railway.app (mock mode, labelled MOCK; health at /api/health links the live testnet payment hash)
 - Mode: **mock**, labelled in the UI with a MOCK badge, plus a footer link to the live testnet proof hash. The hosted app runs the same code. Live mode needs two Fiber nodes next to the hub, and there is no shared public Fiber service for this hackathon, so the live run is shown in the video and documented in [docs/demo-notes.md](docs/demo-notes.md).
 
 ## Video demonstration
