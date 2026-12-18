@@ -524,3 +524,17 @@ input.mono { font-size: 15px; letter-spacing: 0.06em; }
 .menu-head { display: flex; align-items: center; justify-content: space-between; }
 .menu-close { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 14px; border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; }
 .menu-close:hover { box-shadow: var(--shadow); }
+
+/* payment proof page */
+.proof h3 { margin: 28px 0 8px; }
+.proof-verdict { padding: 14px 16px; border-radius: 14px; font-weight: 600; background: var(--paper-2, #f3f1ec); }
+.proof-verdict.match { background: #e3f6e8; color: #17603a; }
+.proof-verdict.mismatch { background: #fde7e4; color: #9a2a1c; }
+.proof-grid { display: grid; grid-template-columns: max-content 1fr; gap: 10px 18px; margin: 20px 0 0; }
+.proof-grid dt { color: var(--ink-2); font-size: 14px; }
+.proof-grid dd { margin: 0; min-width: 0; }
+.proof-val { display: flex; gap: 8px; align-items: center; }
+.proof-val code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.proof-link { font-size: 13px; font-weight: 600; }
+.pay-hash-link { min-width: 0; flex: 1; overflow: hidden; }
+@media (max-width: 560px) { .proof-grid { grid-template-columns: 1fr; gap: 4px; } .proof-grid dd { margin-bottom: 10px; } }

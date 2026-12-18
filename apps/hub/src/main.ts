@@ -74,6 +74,7 @@ const app = buildApp({
   dailyBudgetMinor: minorFromEnv("EVENLANE_DAILY_BUDGET_MINOR", 50_000_000_000n),
   tripDailyCapMinor: minorFromEnv("EVENLANE_TAB_DAILY_CAP_MINOR", 6_000_000_000n),
   payLimitPerHour: Number(env.PAY_LIMIT_PER_HOUR ?? 20) || 0,
+  paymentsFrozen: env.EVENLANE_PAYMENTS_FROZEN === "1",
 });
 
 const sweep = () => app.payments.sweep().catch((e) => app.log.warn(e, "sweep failed"));

@@ -1,13 +1,13 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { ulid } from "ulid";
 import type { Asset } from "@evenlane/shared";
-import { FiberError, type FiberPayResult, type FiberPort } from "../src/index.ts";
+import { FiberError, type FiberPayResult, type FiberPort, type ParsedInvoice } from "../src/index.ts";
 
 // Test double for the hub tests: an in-memory Fiber with real-looking 0x hashes. Not part of the app.
 
 export class FakeFiberPort implements FiberPort {
   readonly mode = "live" as const;
-  private invoices = new Map<string, { amountMinor: string }>();
+  private invoices = new Map<string, { amountMinor: string; preimage: string; payeePubkey: string }>();
   private payments = new Map<string, FiberPayResult>();
   private byInvoice = new Map<string, string>();
 
@@ -17,11 +17,24 @@ export class FakeFiberPort implements FiberPort {
   }
 
   async createInvoice(input: { creditorMemberId: string; amountMinor: string; memo: string; asset: Asset }) {
+    return this.issue(input.amountMinor, "02" + "fa".repeat(32));
+  }
+
+  /** An invoice "signed" by any node: the payee's secret stays here, as on a real node. */
+  issue(amountMinor: string, payeePubkey: string) {
     const id = ulid();
-    const paymentHash = "0x" + createHash("sha256").update(id).digest("hex");
-    this.invoices.set(paymentHash, { amountMinor: input.amountMinor });
+    const preimage = "0x" + randomBytes(32).toString("hex");
+    const paymentHash = "0x" + createHash("sha256").update(Buffer.from(preimage.slice(2), "hex")).digest("hex");
+    this.invoices.set(paymentHash, { amountMinor, preimage, payeePubkey });
     this.byInvoice.set(`fibt_${id}`, paymentHash);
-    return { invoiceAddress: `fibt_${id}`, paymentHash };
+    return { invoiceAddress: `fibt_${id}`, paymentHash, payeePubkey, preimage };
+  }
+
+  async parseInvoice(invoiceAddress: string): Promise<ParsedInvoice> {
+    const paymentHash = this.byInvoice.get(invoiceAddress);
+    const inv = paymentHash ? this.invoices.get(paymentHash) : undefined;
+    if (!paymentHash || !inv) throw new FiberError("BAD_INVOICE", "Unknown invoice.", 422, { notSent: true });
+    return { amountMinor: inv.amountMinor, currency: "Fibt", paymentHash, payeePubkey: inv.payeePubkey, expiresAt: new Date(Date.now() + 3600_000).toISOString() };
   }
 
   async payInvoice(input: { debtorMemberId: string; invoiceAddress: string; amountMinor: string; asset: Asset }): Promise<FiberPayResult> {
@@ -29,7 +42,7 @@ export class FakeFiberPort implements FiberPort {
     const inv = this.invoices.get(paymentHash);
     if (!inv) throw new FiberError("UNKNOWN_INVOICE", "Invoice not found.", 402, { notSent: true });
     if (inv.amountMinor !== input.amountMinor) throw new FiberError("AMOUNT_MISMATCH", "Invoice amount does not match the obligation.", 422, { notSent: true });
-    const r: FiberPayResult = { paymentHash, status: "succeeded", feeMinor: "0", error: null };
+    const r: FiberPayResult = { paymentHash, status: "succeeded", feeMinor: "0", error: null, preimage: inv.preimage };
     this.payments.set(paymentHash, r);
     return r;
   }

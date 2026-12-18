@@ -1,5 +1,5 @@
 // The only Fiber boundary. See docs/SPEC.md §9–§11.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { ulid } from "ulid";
 import type { Asset } from "@evenlane/shared";
@@ -10,7 +10,49 @@ export type FiberPayResult = {
   status: "pending" | "succeeded" | "failed";
   feeMinor: string | null;
   error: string | null;
+  /**
+   * The payment secret the payer's node learned when the payment completed (get_payment's
+   * payment_preimage). sha256(preimage) = payment hash. The payee's node generates it, so it can only
+   * be known by paying (or by whoever runs the payee's node).
+   */
+  preimage?: string | null;
 };
+
+/** What a Fiber invoice says, from parse_invoice. */
+export type ParsedInvoice = {
+  amountMinor: string | null;
+  currency: string | null;
+  paymentHash: string;
+  /** Node that signed the invoice and will be paid (compressed secp256k1 hex, no 0x). */
+  payeePubkey: string | null;
+  /** When the invoice stops being payable (ISO), if it says. */
+  expiresAt: string | null;
+};
+
+/** sha256 of a 0x-hex secret, as 0x-hex. */
+export function hashPreimage(preimage: string): string {
+  return "0x" + createHash("sha256").update(Buffer.from(preimage.replace(/^0x/, ""), "hex")).digest("hex");
+}
+export const PREIMAGE_RE = /^0x[0-9a-f]{64}$/;
+
+/** Invoice attributes come as a list of single-key objects, e.g. [{"payee_public_key": "02.."}]. */
+function invoiceAttr(inv: any, key: string): any {
+  for (const a of inv?.data?.attrs ?? []) if (a && typeof a === "object" && key in a) return a[key];
+  return undefined;
+}
+function toParsed(inv: any): ParsedInvoice {
+  const hash = String(inv?.data?.payment_hash ?? "").toLowerCase();
+  const ts = inv?.data?.timestamp != null ? Number(BigInt(inv.data.timestamp)) : null; // ms since epoch
+  const exp = invoiceAttr(inv, "expiry_time");
+  const expSecs = exp == null ? null : typeof exp === "object" ? Number(exp.secs ?? NaN) : Number(BigInt(exp));
+  return {
+    amountMinor: inv?.amount != null ? hexToMinor(String(inv.amount)) : null,
+    currency: inv?.currency ?? null,
+    paymentHash: hash,
+    payeePubkey: (invoiceAttr(inv, "payee_public_key") ?? null)?.toString().toLowerCase().replace(/^0x/, "") ?? null,
+    expiresAt: ts != null && expSecs != null && Number.isFinite(expSecs) ? new Date(ts + expSecs * 1000).toISOString() : null,
+  };
+}
 
 /** Safe, user-facing text per error code. Never contains node URLs or raw node output. */
 const PUBLIC_MESSAGES: Record<string, string> = {
@@ -30,6 +72,7 @@ const PUBLIC_MESSAGES: Record<string, string> = {
   PAYMENT_NOT_FOUND: "The payer's node has no record of this payment.",
   PAYER_NODE_CHANGED: "The payer's node is not the one that started this payment. It is being checked by hand.",
   PAYMENT_UNVERIFIABLE: "This payment cannot be checked automatically. It is being checked by hand.",
+  BAD_INVOICE: "That isn't a Fiber invoice this hub can read.",
 };
 export const publicFiberMessage = (code: string) => PUBLIC_MESSAGES[code] ?? "The Fiber payment could not be completed.";
 
@@ -54,7 +97,7 @@ export interface FiberPort {
   mode: "live";
   /** Throws FiberError (notSent) MEMBER_NODE_UNBOUND / CHANNEL_NOT_READY / INSUFFICIENT_BALANCE / PAYMENT_TOO_LARGE. */
   checkRoute(input: { debtorMemberId: string; creditorMemberId: string; amountMinor: string }): Promise<void>;
-  createInvoice(input: { creditorMemberId: string; amountMinor: string; memo: string; asset: Asset }): Promise<{ invoiceAddress: string; paymentHash: string }>;
+  createInvoice(input: { creditorMemberId: string; amountMinor: string; memo: string; asset: Asset }): Promise<{ invoiceAddress: string; paymentHash: string; payeePubkey?: string | null }>;
   /**
    * Throws only when nothing was sent (FiberError with notSent = true). Any outcome that may have
    * moved money comes back as a result, with status "pending" when the node's answer is unknown.
@@ -70,6 +113,8 @@ export interface FiberPort {
    * reachable, is still the same node, and has no record of the hash. Any doubt is a different error.
    */
   getPayment(input: { debtorMemberId: string; paymentHash: string; payerNode?: string | null }): Promise<FiberPayResult>;
+  /** Decode an invoice without paying it (stateless parse_invoice). Throws FiberError BAD_INVOICE. */
+  parseInvoice?(invoiceAddress: string): Promise<ParsedInvoice>;
 }
 
 // ---------------- JSON-RPC (§11) ----------------
@@ -229,15 +274,13 @@ export class LiveFiberPort implements FiberPort {
 
   async createInvoice(input: { creditorMemberId: string; amountMinor: string; memo: string; asset: Asset }) {
     const { node } = this.nodeFor(input.creditorMemberId);
-    const preimage = randomBytes(32);
-    // Every failure in here happens before any payment exists, so it is always notSent.
-    const paymentHash = "0x" + createHash("sha256").update(preimage).digest("hex");
+    // The payee's node generates the payment secret itself (no payment_preimage sent), so the hub
+    // never chooses it. Every failure in here happens before any payment exists: always notSent.
     const base: Record<string, unknown> = {
       amount: minorToHex(input.amountMinor),
       currency: currencyFor(input.asset),
       description: input.memo.slice(0, 200),
       expiry: INVOICE_EXPIRY_1H,
-      payment_preimage: "0x" + preimage.toString("hex"),
       hash_algorithm: "sha256",
     };
     // Only CKB is accepted by the API; refuse anything else rather than invoice the wrong asset.
@@ -262,9 +305,10 @@ export class LiveFiberPort implements FiberPort {
     }
     if (!res?.invoice_address) throw new FiberError("INVOICE_FAILED", "new_invoice returned no invoice_address.", 502, { notSent: true });
     this.log(`new_invoice ok using ${this.expiryField}`);
-    const nodeHash = res?.invoice?.data?.payment_hash;
-    if (nodeHash && nodeHash.toLowerCase() !== paymentHash) this.log(`warning: node payment_hash ${nodeHash} != sha256(preimage) ${paymentHash}`);
-    return { invoiceAddress: res.invoice_address as string, paymentHash: (nodeHash ?? paymentHash).toLowerCase() };
+    const nodeHash: string | undefined = res?.invoice?.data?.payment_hash;
+    if (!nodeHash) throw new FiberError("INVOICE_FAILED", "new_invoice returned no payment_hash.", 502, { notSent: true });
+    const payeePubkey = toParsed(res.invoice).payeePubkey;
+    return { invoiceAddress: res.invoice_address as string, paymentHash: nodeHash.toLowerCase(), payeePubkey };
   }
 
   async payInvoice(input: { debtorMemberId: string; invoiceAddress: string; amountMinor: string; asset: Asset; payerNode?: string | null }): Promise<FiberPayResult> {
@@ -326,14 +370,29 @@ export class LiveFiberPort implements FiberPort {
     return this.toResult(res, input.paymentHash);
   }
 
+  async parseInvoice(invoiceAddress: string): Promise<ParsedInvoice> {
+    let res: any;
+    try {
+      res = await rpc<any>(this.cfg.payer, "parse_invoice", { invoice: invoiceAddress }, 10_000);
+    } catch (e) {
+      if (e instanceof FiberError && e.code === "NODE_RPC_ERROR") throw new FiberError("BAD_INVOICE", e.message, 422, { notSent: true });
+      throw e;
+    }
+    const p = toParsed(res?.invoice);
+    if (!p.paymentHash) throw new FiberError("BAD_INVOICE", "Invoice has no payment hash.", 422, { notSent: true });
+    return p;
+  }
+
   private toResult(res: any, fallbackHash?: string): FiberPayResult {
     const status = mapPaymentStatus(res?.status);
+    const pre = typeof res?.payment_preimage === "string" ? res.payment_preimage.toLowerCase() : null;
     const fee = res?.fee != null ? (String(res.fee).startsWith("0x") ? hexToMinor(String(res.fee)) : String(res.fee)) : null;
     return {
       paymentHash: String(res?.payment_hash ?? fallbackHash ?? "").toLowerCase(),
       status,
       feeMinor: fee,
       error: status === "failed" ? sanitizeNodeText(res?.failed_error ?? "PAYMENT_FAILED") || "PAYMENT_FAILED" : null,
+      preimage: status === "succeeded" && pre && PREIMAGE_RE.test(pre) ? pre : null,
     };
   }
 }

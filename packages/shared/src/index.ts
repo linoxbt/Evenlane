@@ -91,6 +91,10 @@ export type Payment = {
   createdAt: string;
   /** Node that sends this payment ("<role>:<pubkey>"). Absent on older payments. */
   payerNode?: string | null;
+  /** Payment secret learned by the payer's node; sha256(preimage) = paymentHash. Proof the payment completed. */
+  preimage?: string | null;
+  /** Node that signed the invoice (the one paid), from the invoice itself. */
+  payeePubkey?: string | null;
   /** When the node confirmed the payment (absent on older payments). */
   settledAt?: string;
   /** Set when the hub could not resolve the payment on its own for a long time. */
@@ -117,8 +121,8 @@ export type LedgerEvent =
   | { type: "ReceiptAdded"; receipt: Receipt }
   | { type: "ObligationsIssued"; receiptId: string; obligations: Obligation[] }
   | { type: "PaymentStarted"; payment: Payment }
-  | { type: "PaymentInvoiced"; paymentId: string; invoiceAddress: string; paymentHash: string }
-  | { type: "PaymentSettled"; paymentId: string; paymentHash: string; feeMinor: Minor; at?: string }
+  | { type: "PaymentInvoiced"; paymentId: string; invoiceAddress: string; paymentHash: string; payeePubkey?: string | null }
+  | { type: "PaymentSettled"; paymentId: string; paymentHash: string; feeMinor: Minor; at?: string; preimage?: string | null }
   | { type: "PaymentFailed"; paymentId: string; error: string }
   | { type: "PaymentFlagged"; paymentId: string }
   | { type: "ObligationsOffset"; offsets: { obligationId: string; amountMinor: Minor }[] }

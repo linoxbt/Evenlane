@@ -5,6 +5,7 @@ import { Icon, Notice, type Health } from "./ui.tsx";
 
 // Each page is its own module and its own bundle chunk, loaded only when visited.
 const Landing = lazy(() => import("./pages/Landing.tsx"));
+const Proof = lazy(() => import("./pages/Proof.tsx"));
 const AppHome = lazy(() => import("./pages/AppHome.tsx"));
 const NewTab = lazy(() => import("./pages/NewTab.tsx"));
 const JoinCode = lazy(() => import("./pages/JoinCode.tsx"));
@@ -116,6 +117,7 @@ export function App() {
             <Route path="/security" element={<Security />} />
             <Route path="/network" element={<Network />} />
             <Route path="/faq" element={<Faq />} />
+            <Route path="/proof/:hash" element={<Proof />} />
             <Route path="*" element={<Notice title="Nothing here">That page doesn't exist. <Link to="/app">Open the app</Link>.</Notice>} />
           </Routes>
         </Suspense>

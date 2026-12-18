@@ -482,6 +482,7 @@ function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
                   <code className="mono">{short(p.paymentHash, 14, 10)}</code>
                   <span className="tag live">fiber testnet</span>
                   <CopyButton text={p.paymentHash} />
+                  {p.status === "succeeded" && <Link className="proof-link" to={`/proof/${p.paymentHash}`}>Proof</Link>}
                 </div>
               )}
               {p.status === "failed" && p.error && <p className="muted small">{friendlyError(p.error)}</p>}
@@ -672,7 +673,8 @@ function PayPanel({ tripId, obligation, creditor, onClose }: { tripId: string; o
 
         {stage === "done" && (
           <p className="settled center">
-            Paid. {payment?.feeMinor && payment.feeMinor !== "0" ? `Routing fee ${formatMinor(payment.feeMinor)} CKB.` : "No routing fee."}
+            Paid. {payment?.feeMinor && payment.feeMinor !== "0" ? `Routing fee ${formatMinor(payment.feeMinor)} CKB.` : "No routing fee."}{" "}
+            {payment?.paymentHash && <Link to={`/proof/${payment.paymentHash}`}>See the payment proof</Link>}
           </p>
         )}
         {stage === "failed" && <ErrorLine error={error ?? "The payment didn't go through."} />}
