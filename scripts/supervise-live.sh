@@ -6,7 +6,11 @@ set -uo pipefail
 NODES_DIR="${EVENLANE_NODES_DIR:-/data/fiber}"
 FNN="${FNN:-/usr/local/bin/fnn}"
 export RUST_LOG="${RUST_LOG:-info}"
-: "${FIBER_SECRET_KEY_PASSWORD:?FIBER_SECRET_KEY_PASSWORD is required to unlock the node keys}"
+# The node-key password ships inside the encrypted bundle (.password); an env value wins.
+if [ -z "${FIBER_SECRET_KEY_PASSWORD:-}" ] && [ -f "$NODES_DIR/.password" ]; then
+  FIBER_SECRET_KEY_PASSWORD="$(cat "$NODES_DIR/.password")"
+fi
+: "${FIBER_SECRET_KEY_PASSWORD:?FIBER_SECRET_KEY_PASSWORD (or .password in the node bundle) is required}"
 export FIBER_SECRET_KEY_PASSWORD
 pids=()
 stop_all() { for p in "${pids[@]}"; do kill -TERM "$p" 2>/dev/null; done; wait; }
