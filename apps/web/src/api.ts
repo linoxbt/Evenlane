@@ -71,7 +71,7 @@ export type JoinPreview = { tripId: string; tripName: string; members: string[] 
 const lastView = new Map<string, { etag: string; view: TripView }>();
 
 export const api = {
-  health: () => call<{ ok: boolean; fiberMode: "live"; network: string }>("GET", "/health").then((r) => r.data),
+  health: () => call<{ ok: boolean; fiberMode: "live"; network: string; settlement?: "organizer" | "any" }>("GET", "/health").then((r) => r.data),
   stats: () => call<NetworkStats>("GET", "/stats").then((r) => r.data),
   async createTrip(name: string, displayName: string) {
     const { data } = await call<Joined>("POST", "/trips", { name, displayName, asset: { kind: "ckb", network: "testnet" } });

@@ -7,24 +7,36 @@ import { Icon, type ICONS } from "./ui.tsx";
 
 type IconName = keyof typeof ICONS;
 
+// One poll shared by every component on the page, paused while the browser tab is hidden.
+let shared: { stats: NetworkStats | null; error: boolean } = { stats: null, error: false };
+const listeners = new Set<(s: typeof shared) => void>();
+let timer: ReturnType<typeof setInterval> | null = null;
+function loadStats() {
+  if (document.visibilityState === "hidden") return;
+  api
+    .stats()
+    .then((s) => (shared = { stats: s, error: false }))
+    .catch(() => (shared = { ...shared, error: true }))
+    .finally(() => listeners.forEach((l) => l(shared)));
+}
+
 export function useNetworkStats(everyMs = 15_000) {
-  const [stats, setStats] = useState<NetworkStats | null>(null);
-  const [error, setError] = useState(false);
+  const [state, setState] = useState(shared);
   useEffect(() => {
-    let live = true;
-    const load = () =>
-      api
-        .stats()
-        .then((s) => live && (setStats(s), setError(false)))
-        .catch(() => live && setError(true));
-    load();
-    const t = setInterval(load, everyMs);
+    listeners.add(setState);
+    if (listeners.size === 1) {
+      loadStats();
+      timer = setInterval(loadStats, everyMs);
+    } else setState(shared);
     return () => {
-      live = false;
-      clearInterval(t);
+      listeners.delete(setState);
+      if (listeners.size === 0 && timer) {
+        clearInterval(timer);
+        timer = null;
+      }
     };
   }, [everyMs]);
-  return { stats, error };
+  return state;
 }
 
 export function ago(iso: string) {
@@ -102,7 +114,7 @@ export const STEPS: { icon: IconName; tint: string; title: string; body: string;
     tint: "butter",
     title: "Start a tab",
     body: "Name the trip and add your name. Evenlane opens a tab and gives you one invite link and a short join code.",
-    detail: "You become the tab's organizer. There is no account to create: your phone keeps a private key for this tab, and the server stores only its fingerprint.",
+    detail: "You become the tab's organizer. There is no account to create: your phone keeps a secret key for this tab, and the server stores only its fingerprint.",
   },
   {
     icon: "users",
@@ -165,7 +177,7 @@ const FEATURES: { icon: IconName; title: string; body: string }[] = [
   { icon: "scale", title: "Automatic offsets", body: "Debts in both directions between two people cancel, so you only pay the difference." },
   { icon: "bolt", title: "Instant settlement", body: "Each share is a Fiber payment over a CKB payment channel. Seconds, not days." },
   { icon: "shield", title: "Never paid twice", body: "One payment in flight per share, checked on the node that sent it before any retry." },
-  { icon: "lock", title: "No sign-up", body: "Join with a link. Your phone holds a private key per tab; no passwords, no email." },
+  { icon: "lock", title: "No sign-up", body: "Join with a link. Your phone holds a secret key per tab; no passwords, no email." },
   { icon: "layers", title: "Append-only ledger", body: "Every change is an event. The whole tab can be rebuilt from its history." },
 ];
 
@@ -226,7 +238,7 @@ export function Comparison() {
     ["Cost of a small payment", "No fee on a direct channel", "A network fee per payment", "Often a fee, or a minimum"],
     ["Works for tiny amounts", "Yes, down to one shannon", "Fees make it impractical", "Rarely"],
     ["Proof of payment", "Payment hash shown to both", "Transaction id", "A bank statement line"],
-    ["Who holds the money", "Each person, in their channel", "Each person", "The banks"],
+    ["Who holds the money", "The tab's Fiber nodes (shared on this demo)", "Each person", "The banks"],
   ];
   return (
     <div className="compare reveal" role="table" aria-label="Fiber compared with on-chain and bank transfers">
@@ -275,7 +287,7 @@ export const SAFETY: { icon: IconName; title: string; body: string }[] = [
   { icon: "clock", title: "Unclear means pending", body: "If a connection drops mid-payment, the payment stays pending and is checked again on the same node. It is only marked failed when that node says nothing was sent." },
   { icon: "check", title: "You confirm the exact amount", body: "The pay request carries the amount you saw. The hub refuses to charge anything else, and checks the invoice amount and currency before sending." },
   { icon: "layers", title: "An append-only ledger", body: "Every change is an event in an append-only log. Replaying the log rebuilds the same balances, which the test suite checks." },
-  { icon: "lock", title: "Private keys stay on your phone", body: "Each phone keeps a random 256-bit key per tab. The hub stores only its SHA-256, so a database leak doesn't hand out access." },
+  { icon: "lock", title: "Your tab key stays on your phone", body: "Each phone keeps a random 256-bit key per tab. The hub stores only its SHA-256, so a database leak doesn't hand out access." },
   { icon: "globe", title: "Hardened server", body: "Strict content security policy, per-client rate limits, input caps and an unprivileged container user." },
 ];
 
@@ -295,12 +307,12 @@ export function SafetyGrid({ limit }: { limit?: number }) {
 
 // ---------- FAQ ----------
 export const FAQ: [string, string][] = [
-  ["Do I need an account?", "No. You join a tab through its link or code. Your phone keeps a private key for that tab, so there is nothing to sign up for and no password to remember. If you lose the phone, ask someone in the tab for the link and join again."],
+  ["Do I need an account?", "No. You join a tab through its link or code. Your phone keeps a secret key for that tab, so there is nothing to sign up for and no password to remember. If you lose the phone, ask someone in the tab for the link and join again."],
   ["Is this real money?", "Evenlane runs on CKB testnet. The payments are real Fiber payments over a real payment channel, but testnet CKB has no market value."],
   ["How does a share get paid?", "When you tap Pay, the creditor's Fiber node issues an invoice for exactly your share, Evenlane checks it, and your node pays it over a payment channel. The share is marked paid once the paying node confirms success."],
   ["What if the connection drops while paying?", "The payment stays pending and Evenlane keeps checking with the node that sent it. You can't pay the same share again until that node gives an answer, so it is never paid twice."],
   ["Who holds the money?", "Evenlane never pools money. In this hosted version the server drives two Fiber nodes on your behalf: the organizer is paid on one and guests pay from the other. In a full deployment each person would use their own node or wallet."],
-  ["Can guests pay each other?", "Not on the hosted version yet: guests all pay from the same node, so a guest-to-guest payment is refused with a clear message and nothing is sent. Guests pay the organizer, and the organizer pays guests."],
+  ["Can guests pay each other?", "Not on the hosted version yet: guests all pay from the same node. So on this demo a guest splits receipts only with the organizer, and the organizer settles with everyone. A full deployment gives each person their own node."],
   ["What does it cost?", "Nothing to use. A direct channel payment has no routing fee."],
   ["Is the code open?", "Yes. The full source, tests and deployment files are on GitHub."],
 ];

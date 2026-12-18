@@ -91,13 +91,11 @@ test("replay rebuilds the projection exactly", async () => {
   const { tripId, ada, bao } = await threeMembers(call);
   await call("POST", `/api/trips/${tripId}/receipts`, { totalMinor: "1000000000", memo: "dinner", splitMode: "equal" }, ada.token);
   await call("POST", `/api/trips/${tripId}/receipts`, { totalMinor: "300000000", memo: "taxi", splitMode: "equal" }, bao.token);
-  await call("POST", `/api/trips/${tripId}/members/me/fiber-pubkey`, { fiberPubkey: "02" + "ab".repeat(32) }, bao.token);
   const view = await call("GET", `/api/trips/${tripId}`, undefined, bao.token);
   const ob = view.body.obligations.find((o: any) => o.fromMemberId === bao.id);
   await call("POST", `/api/trips/${tripId}/obligations/${ob.id}/pay`, undefined, bao.token);
 
   const before = store.snapshot();
-  assert.equal((before.members as any[]).find((m) => m.id === bao.id).fiberPubkey, "02" + "ab".repeat(32));
   store.rebuildProjection();
   assert.deepEqual(store.snapshot(), before);
   // tokens still work after replay (tokenHash survives)

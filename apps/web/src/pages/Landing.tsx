@@ -18,7 +18,7 @@ export default function Landing() {
             Share the trip. <em>Settle every share in seconds.</em>
           </h1>
           <p className="lede">
-            One person pays. Evenlane splits it to the last shannon, cancels out debts that run both ways, and each friend pays their share straight back over a Fiber payment channel. No pooled wallet, no IOUs, no sign-up.
+            One person pays. Evenlane splits it to the last shannon, cancels out debts that run both ways, and each friend settles their share with a real Fiber payment over a CKB payment channel. No IOUs, no sign-up.
           </p>
           <LaunchButtons />
           <p className="no-login">

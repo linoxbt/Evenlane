@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { formatMinor } from "@evenlane/ledger";
 import { ApiError } from "./api.ts";
 
-export type Health = { fiberMode: "live"; network: string };
+export type Health = { fiberMode: "live"; network: string; settlement?: "organizer" | "any" };
 
 // ---------------- helpers ----------------
 

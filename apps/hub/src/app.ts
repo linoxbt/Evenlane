@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import { ulid } from "ulid";
 import { ZodError, type ZodType } from "zod";
 import {
-  AddReceiptBody, CreateTripBody, JoinTripBody, MAX_MEMBERS, MAX_RECEIPTS, PayBody, SetPubkeyBody,
+  AddReceiptBody, CreateTripBody, JoinTripBody, MAX_MEMBERS, MAX_RECEIPTS, PayBody,
   type Asset, type Member, type PublicMember, type Receipt, type Trip, type TripView,
 } from "@evenlane/shared";
 import { LedgerError, issueObligations, netEdges, parseMinor, remaining, splitEqual, splitExact } from "@evenlane/ledger";
@@ -40,6 +40,15 @@ export type AppOptions = PaymentOptions & {
   clientIpHeader?: string;
   /** Requests per minute per client. Lower for the routes that create rows. Off when 0. */
   rateLimitPerMin?: number;
+  /**
+   * "organizer": every debt must run to or from the tab's organizer (the first member). The hosted demo
+   * uses this because guests share one Fiber node and cannot pay each other. "any": no restriction.
+   */
+  settlement?: "organizer" | "any";
+  /** Payments one client may start per hour. Off when 0 or unset. */
+  payLimitPerHour?: number;
+  /** Network reported by /api/health. */
+  network?: string;
   /** The pay route answers within this long; the flow continues and the client polls. */
   payRespondWithinMs?: number;
 };
@@ -105,6 +114,9 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
   if (rate > 0) app.register(fastifyRateLimit, { global: true, max: rate, timeWindow: "1 minute", keyGenerator: clientKey });
   /** Tighter limit for routes that create rows or spend. */
   const strict = rate > 0 ? { config: { rateLimit: { max: Math.max(5, Math.floor(rate / 10)), timeWindow: "1 minute" } } } : {};
+  const payPerHour = opts.payLimitPerHour ?? 0;
+  const payLimit = rate > 0 && payPerHour > 0 ? { config: { rateLimit: { max: payPerHour, timeWindow: "1 hour" } } } : strict;
+  const settlement = opts.settlement ?? "any";
 
   app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
@@ -194,9 +206,14 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
   // Registered as a plugin so helmet and the rate limiter (registered above) wrap every route.
   app.register(async (api) => {
 
-    api.get("/api/health", async () => ({ ok: true, fiberMode: port.mode, network: "testnet" }));
+    api.get("/api/health", async () => ({ ok: true, fiberMode: port.mode, network: opts.network ?? "testnet", settlement }));
 
-    api.get("/api/stats", async () => store.stats());
+    // Public figures for the landing page. Cached briefly: every visitor polls it.
+    let statsCache: { at: number; body: ReturnType<Store["stats"]> } | null = null;
+    api.get("/api/stats", async () => {
+      if (!statsCache || Date.now() - statsCache.at > 10_000) statsCache = { at: Date.now(), body: store.stats() };
+      return statsCache.body;
+    });
 
     api.post("/api/trips", strict, async (req, reply) => {
       const body = parse(CreateTripBody, req.body);
@@ -235,7 +252,7 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       return tripView(trip, member);
     });
 
-    api.post<{ Params: { tripId: string } }>("/api/trips/:tripId/receipts", async (req, reply) => {
+    api.post<{ Params: { tripId: string } }>("/api/trips/:tripId/receipts", strict, async (req, reply) => {
       const { member, trip } = authTrip(req, req.params.tripId);
       const body = parse(AddReceiptBody, req.body);
       const total = parseMinor(body.totalMinor);
@@ -260,12 +277,18 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
         ...(body.splitMode === "exact" ? { shares: body.shares } : {}), ...(participants ? { participants } : {}), createdAt: now(),
       };
       const obligations = issueObligations({ tripId: trip.id, receiptId: receipt.id, payerId: member.id, shares, createdAt: receipt.createdAt, newId: ulid });
+      if (settlement === "organizer") {
+        const organizerId = store.members(trip.id)[0]?.id;
+        if (obligations.some((o) => o.fromMemberId !== organizerId && o.toMemberId !== organizerId)) {
+          throw new HttpError(422, "GUEST_TO_GUEST", "On this hosted demo every share is settled with the tab's organizer, so a guest can split a receipt only with the organizer.");
+        }
+      }
       store.append(trip.id, [{ type: "ReceiptAdded", receipt }, { type: "ObligationsIssued", receiptId: receipt.id, obligations }]);
       payments.autoNet(trip.id);
       return reply.status(201).send({ receipt, obligations: obligations.map((o) => store.obligation(o.id)!) });
     });
 
-    api.post<{ Params: { tripId: string; obligationId: string } }>("/api/trips/:tripId/obligations/:obligationId/pay", strict, async (req, reply) => {
+    api.post<{ Params: { tripId: string; obligationId: string } }>("/api/trips/:tripId/obligations/:obligationId/pay", payLimit, async (req, reply) => {
       const { member, trip } = authTrip(req, req.params.tripId);
       const body = parse(PayBody, req.body ?? {});
       const { payment, done } = await payments.start(trip, member, req.params.obligationId, body.expectedAmountMinor);
@@ -287,13 +310,6 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       // While this process is driving the payment, the flow itself polls the node.
       if (p.status === "pending" && !payments.inFlight.has(p.id)) return { payment: await payments.check(p) };
       return { payment: p };
-    });
-
-    api.post<{ Params: { tripId: string } }>("/api/trips/:tripId/members/me/fiber-pubkey", async (req) => {
-      const { member, trip } = authTrip(req, req.params.tripId);
-      const body = parse(SetPubkeyBody, req.body);
-      store.append(trip.id, [{ type: "MemberPubkeySet", memberId: member.id, fiberPubkey: body.fiberPubkey.toLowerCase() }]);
-      return { member: publicMember(store.member(member.id)!) };
     });
 
     /** Leave a tab. Only allowed when nothing is open to or from you, so no debt is orphaned. */
