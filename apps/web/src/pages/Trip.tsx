@@ -39,7 +39,7 @@ export default function TripPage({ health }: { health: Health | null }) {
     return () => clearInterval(t);
   }, [load, token, gone]);
 
-  if (gone) return <Notice title="You're no longer in this tab">{gone} <Link to="/">Back to your tabs</Link>.</Notice>;
+  if (gone) return <Notice title="You're no longer in this tab">{gone} <Link to="/app">Back to your tabs</Link>.</Notice>;
   if (!token)
     return (
       <Notice title="Not signed in to this tab here">
@@ -93,13 +93,13 @@ export default function TripPage({ health }: { health: Health | null }) {
         </div>
       </section>
 
-      <ReceiptForm view={view} onAdded={load} sectionRef={formRef} />
+      <ReceiptForm view={view} onAdded={load} sectionRef={formRef} organizerOnly={health?.settlement === "organizer"} />
 
       <Obligations view={view} nameOf={nameOf} onPay={setPaying} />
 
       <Payments view={view} nameOf={nameOf} />
 
-      <LeaveTab view={view} onLeft={() => nav("/", { replace: true })} />
+      <LeaveTab view={view} onLeft={() => nav("/app", { replace: true })} />
 
       {active.length > 1 && (
         <button type="button" className="fab" aria-label="Add a receipt" onClick={() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>
@@ -225,7 +225,7 @@ function Position({ view, nameOf, onSettle }: { view: TripView; nameOf: (id: str
   );
 }
 
-function ReceiptForm({ view, onAdded, sectionRef }: { view: TripView; onAdded: () => void; sectionRef: React.RefObject<HTMLElement> }) {
+function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripView; onAdded: () => void; sectionRef: React.RefObject<HTMLElement>; organizerOnly: boolean }) {
   const [memo, setMemo] = useState("");
   const [amount, setAmount] = useState("");
   const [mode, setMode] = useState<"equal" | "exact">("equal");
@@ -234,7 +234,11 @@ function ReceiptForm({ view, onAdded, sectionRef }: { view: TripView; onAdded: (
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const people = view.members.filter((m) => !m.leftAt);
+  // On the hosted demo every debt runs to or from the organizer (the first member), so a guest
+  // splits only with the organizer. The hub enforces this too.
+  const organizer = view.members[0];
+  const guestLimited = organizerOnly && !!organizer && organizer.id !== view.me.id;
+  const people = view.members.filter((m) => !m.leftAt && (!guestLimited || m.id === view.me.id || m.id === organizer.id));
   const sharing = people.filter((m) => !excluded.has(m.id));
   const alone = people.length < 2;
 
@@ -302,6 +306,9 @@ function ReceiptForm({ view, onAdded, sectionRef }: { view: TripView; onAdded: (
         <p className="muted">Send the invite link first. You need at least one other person to split with.</p>
       ) : (
         <form onSubmit={submit} className="form">
+          {guestLimited && (
+            <p className="muted small">On this hosted demo, guests split receipts with the organizer, {organizer.displayName}, who settles with everyone.</p>
+          )}
           <div className="row">
             <label className="grow">
               What for
@@ -623,7 +630,7 @@ function PayPanel({ tripId, obligation, creditor, onClose }: { tripId: string; o
           <div className="pay-amount">
             <span className="num">{amount}</span> <span>CKB</span>
           </div>
-          <p className="small">Sent from your Fiber node to theirs on CKB testnet.</p>
+          <p className="small">Sent over a Fiber payment channel between the two demo nodes on CKB testnet.</p>
         </div>
 
         {stage === "confirm" && (

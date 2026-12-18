@@ -136,7 +136,7 @@ export class Store {
         // A payment that really happened is always recorded as succeeded. It settles the obligation
         // only if it matches what is still owed; otherwise it is kept as an overpayment to resolve by hand.
         this.putPayment({
-          ...p, status: "succeeded", paymentHash: e.paymentHash, feeMinor: e.feeMinor, needsOperator: false,
+          ...p, status: "succeeded", paymentHash: e.paymentHash, feeMinor: e.feeMinor, needsOperator: false, ...(e.at ? { settledAt: e.at } : {}),
           error: fits ? null : "OVERPAID: this share was already settled when the payment completed; settle the difference by hand.",
         });
         if (fits) this.putObligation(settle(o, p.amountMinor));
@@ -209,6 +209,13 @@ export class Store {
   failedPaymentsSince(iso: string) {
     return this.many<Payment>("SELECT data FROM payments WHERE status = 'failed' AND json_extract(data, '$.createdAt') >= ? ORDER BY seq", iso);
   }
+  /** Total of payments started since `iso` that may have moved money (pending or settled), optionally for one trip. */
+  spentSince(iso: string, tripId?: string): bigint {
+    const rows = (tripId
+      ? this.q("SELECT data FROM payments WHERE status IN ('pending','succeeded') AND trip_id = ? AND json_extract(data, '$.createdAt') >= ?").all(tripId, iso)
+      : this.q("SELECT data FROM payments WHERE status IN ('pending','succeeded') AND json_extract(data, '$.createdAt') >= ?").all(iso)) as { data: string }[];
+    return rows.reduce((a, r) => a + BigInt((JSON.parse(r.data) as Payment).amountMinor), 0n);
+  }
   pendingPaymentsForTrip(tripId: string) { return this.many<Payment>("SELECT data FROM payments WHERE trip_id = ? AND status = 'pending' ORDER BY seq", tripId); }
 
   /** Public network figures for the landing page: counts and the latest settled payments, no names. */
@@ -218,11 +225,11 @@ export class Store {
     const settled = done.reduce((a, p) => a + BigInt(p.amountMinor), 0n);
     return {
       tabs: n("SELECT COUNT(*) AS n FROM trips"),
-      people: n("SELECT COUNT(*) AS n FROM members"),
+      people: n("SELECT COUNT(*) AS n FROM members WHERE json_extract(data, '$.leftAt') IS NULL"),
       receipts: n("SELECT COUNT(*) AS n FROM receipts"),
       payments: done.length,
       settledMinor: settled.toString(),
-      recent: done.slice(0, recent).map((p) => ({ paymentHash: p.paymentHash, amountMinor: p.amountMinor, feeMinor: p.feeMinor, at: p.createdAt })),
+      recent: done.slice(0, recent).map((p) => ({ paymentHash: p.paymentHash, amountMinor: p.amountMinor, feeMinor: p.feeMinor, at: p.settledAt ?? p.createdAt })),
     };
   }
 

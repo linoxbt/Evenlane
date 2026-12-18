@@ -91,6 +91,8 @@ export type Payment = {
   createdAt: string;
   /** Node that sends this payment ("<role>:<pubkey>"). Absent on older payments. */
   payerNode?: string | null;
+  /** When the node confirmed the payment (absent on older payments). */
+  settledAt?: string;
   /** Set when the hub could not resolve the payment on its own for a long time. */
   needsOperator?: boolean;
 };
@@ -116,7 +118,7 @@ export type LedgerEvent =
   | { type: "ObligationsIssued"; receiptId: string; obligations: Obligation[] }
   | { type: "PaymentStarted"; payment: Payment }
   | { type: "PaymentInvoiced"; paymentId: string; invoiceAddress: string; paymentHash: string }
-  | { type: "PaymentSettled"; paymentId: string; paymentHash: string; feeMinor: Minor }
+  | { type: "PaymentSettled"; paymentId: string; paymentHash: string; feeMinor: Minor; at?: string }
   | { type: "PaymentFailed"; paymentId: string; error: string }
   | { type: "PaymentFlagged"; paymentId: string }
   | { type: "ObligationsOffset"; offsets: { obligationId: string; amountMinor: Minor }[] }
@@ -156,7 +158,6 @@ export const AddReceiptBody = z.object({
   participants: z.array(z.string().min(1).max(40)).min(1).max(MAX_MEMBERS).optional(),
 });
 
-export const SetPubkeyBody = z.object({ fiberPubkey: FiberPubkeySchema });
 /** The amount the person confirmed; the hub refuses to charge anything else. */
 export const PayBody = z.object({ expectedAmountMinor: MinorSchema }).partial();
 

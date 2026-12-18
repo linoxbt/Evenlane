@@ -17,7 +17,7 @@ const PUBLIC_MESSAGES: Record<string, string> = {
   MEMBER_NODE_UNBOUND: "This person has no Fiber node connected to Evenlane yet.",
   SAME_NODE: "In this demo every payment goes between the tab's organizer and a guest, over the two demo Fiber nodes. A guest can't pay another guest yet.",
   CHANNEL_NOT_READY: "There is no open Fiber channel between your node and theirs yet.",
-  INSUFFICIENT_BALANCE: "Your Fiber channel does not have enough balance for this payment.",
+  INSUFFICIENT_BALANCE: "The sending Fiber node doesn't have enough balance in its channel for this payment right now. Nothing was sent.",
   PAYMENT_TOO_LARGE: "This payment is above the limit set for this hub.",
   AMOUNT_MISMATCH: "The invoice amount did not match the share. Nothing was sent.",
   CURRENCY_MISMATCH: "The invoice is for a different network. Nothing was sent.",
@@ -97,7 +97,10 @@ export async function rpc<T = any>(node: NodeConf, method: string, params?: Reco
   return json.result as T;
 }
 
-/** fnn v0.10.1 answers get_payment for an unknown hash with "...Payment session not found...". */
+/**
+ * fnn v0.10.1 answers get_payment for an unknown hash with "...Payment session not found...".
+ * This text match is pinned to v0.10.1 (the Dockerfile ships exactly that binary); re-check it on any upgrade.
+ */
 export function isSessionNotFound(e: unknown): boolean {
   return e instanceof FiberError && e.code === "NODE_RPC_ERROR" && /Payment session not found/i.test(e.message);
 }
@@ -237,9 +240,8 @@ export class LiveFiberPort implements FiberPort {
       payment_preimage: "0x" + preimage.toString("hex"),
       hash_algorithm: "sha256",
     };
-    if (input.asset.kind === "udt") {
-      base.udt_type_script = { code_hash: input.asset.script.codeHash, hash_type: input.asset.script.hashType, args: input.asset.script.args };
-    }
+    // Only CKB is accepted by the API; refuse anything else rather than invoice the wrong asset.
+    if (input.asset.kind !== "ckb") throw new FiberError("INVOICE_FAILED", "Only CKB invoices are supported.", 422, { notSent: true });
     const call = (field: string) => rpc<any>(node, "new_invoice", { ...base, [field]: FINAL_EXPIRY_DELTA_16H });
     const asInvoiceError = (e: unknown) =>
       new FiberError("INVOICE_FAILED", `new_invoice failed: ${(e as Error).message}`, e instanceof FiberError ? e.httpStatus : 502, { notSent: true });

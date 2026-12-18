@@ -45,6 +45,18 @@ function proxyHopsFromEnv(raw: string | undefined): number {
   return 0;
 }
 
+// Whole shannons from env, or a default. Blank keeps the default; "0" turns the cap off.
+function minorFromEnv(name: string, def: bigint): bigint | undefined {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return def;
+  if (!/^[0-9]+$/.test(raw.trim())) {
+    console.error(`[config] ${name} must be a whole number of shannons; using ${def}`);
+    return def;
+  }
+  const v = BigInt(raw.trim());
+  return v === 0n ? undefined : v;
+}
+
 const app = buildApp({
   store,
   port,
@@ -54,6 +66,14 @@ const app = buildApp({
   trustProxy: proxyHopsFromEnv(env.TRUST_PROXY),
   clientIpHeader: env.CLIENT_IP_HEADER || undefined,
   rateLimitPerMin: rateLimitFromEnv(env.RATE_LIMIT_PER_MIN),
+  // In organizer mode (the hosted demo) guests share one node, so every debt must involve the organizer.
+  settlement: autoBind === "organizer" ? "organizer" : "any",
+  network: env.EVENLANE_NETWORK || "testnet",
+  // Defaults keep a public demo from being drained: 500 CKB a day in all, 60 CKB a day per tab,
+  // 20 payments an hour per client.
+  dailyBudgetMinor: minorFromEnv("EVENLANE_DAILY_BUDGET_MINOR", 50_000_000_000n),
+  tripDailyCapMinor: minorFromEnv("EVENLANE_TAB_DAILY_CAP_MINOR", 6_000_000_000n),
+  payLimitPerHour: Number(env.PAY_LIMIT_PER_HOUR ?? 20) || 0,
 });
 
 const sweep = () => app.payments.sweep().catch((e) => app.log.warn(e, "sweep failed"));

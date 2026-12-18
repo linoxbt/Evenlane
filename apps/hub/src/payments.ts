@@ -38,6 +38,10 @@ export type PaymentOptions = {
   /** How long, and how often, a payment inferred as never sent is re-checked. */
   recheckForMs?: number;
   recheckEveryMs?: number;
+  /** Most the whole hub may send (pending + settled) in any 24 hours, in minor units. Off when unset. */
+  dailyBudgetMinor?: bigint;
+  /** Most one tab may send in any 24 hours, in minor units. Off when unset. */
+  tripDailyCapMinor?: bigint;
 };
 
 export type Failure = { code: string; status: number; message: string };
@@ -56,6 +60,8 @@ export class PaymentEngine {
   private recheckForMs: number;
   private recheckEveryMs: number;
   private lastRecheck = new Map<string, number>();
+  private dailyBudgetMinor?: bigint;
+  private tripDailyCapMinor?: bigint;
 
   constructor(private store: Store, private port: FiberPort, private log: Log, opts: PaymentOptions = {}) {
     this.pollMs = opts.pollMs ?? 2000;
@@ -65,6 +71,8 @@ export class PaymentEngine {
     this.stuckAfterMs = opts.stuckAfterMs ?? 30 * 60_000;
     this.recheckForMs = opts.recheckForMs ?? 24 * 60 * 60_000;
     this.recheckEveryMs = opts.recheckEveryMs ?? 5 * 60_000;
+    this.dailyBudgetMinor = opts.dailyBudgetMinor;
+    this.tripDailyCapMinor = opts.tripDailyCapMinor;
   }
 
   /**
@@ -114,6 +122,15 @@ export class PaymentEngine {
     // The person confirmed a specific amount; never charge a different one.
     if (expectedAmountMinor !== undefined && remaining(ob).toString() !== expectedAmountMinor) {
       throw new HttpError(409, "AMOUNT_CHANGED", "This share changed since you opened it, so nothing was sent. Close this and check the new amount.");
+    }
+    // Spending caps: a public demo must not let one visitor empty the shared channel.
+    const since = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+    const amount = remaining(ob);
+    if (this.dailyBudgetMinor !== undefined && this.store.spentSince(since) + amount > this.dailyBudgetMinor) {
+      throw new HttpError(429, "DAILY_BUDGET", "The demo has reached its payment budget for today. Nothing was sent. Try again tomorrow.");
+    }
+    if (this.tripDailyCapMinor !== undefined && this.store.spentSince(since, trip.id) + amount > this.tripDailyCapMinor) {
+      throw new HttpError(429, "TAB_BUDGET", "This tab has reached its payment limit for today. Nothing was sent.");
     }
     return ob;
   }
@@ -181,7 +198,7 @@ export class PaymentEngine {
     }
     const ev: LedgerEvent =
       r.status === "succeeded"
-        ? { type: "PaymentSettled", paymentId, paymentHash: r.paymentHash || current.paymentHash!, feeMinor: r.feeMinor ?? "0" }
+        ? { type: "PaymentSettled", paymentId, paymentHash: r.paymentHash || current.paymentHash!, feeMinor: r.feeMinor ?? "0", at: now() }
         : { type: "PaymentFailed", paymentId, error: `PAYMENT_FAILED: ${r.error ?? "The Fiber payment failed."}` };
     this.store.append(current.tripId, [ev]);
     return this.store.payment(paymentId)!;
