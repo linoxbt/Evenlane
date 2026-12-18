@@ -369,7 +369,7 @@ export function RecentPayments({ limit = 20 }: { limit?: number }) {
       {stats.recent.slice(0, limit).map((p, i) => (
         <li key={p.paymentHash ?? i} className="reveal" style={{ animationDelay: `${i * 30}ms` }}>
           <span className="pay-ico"><Icon name="check" size={14} /></span>
-          <code title={p.paymentHash ?? ""}>{p.paymentHash ?? "payment"}</code>
+          {p.paymentHash ? <Link to={`/proof/${p.paymentHash}`} className="pay-hash-link"><code title={p.paymentHash}>{p.paymentHash}</code></Link> : <code>payment</code>}
           <span className="pay-meta">{ago(p.at)}{p.feeMinor === "0" ? " · no fee" : ""}</span>
           <b>+{formatMinor(p.amountMinor)} CKB</b>
         </li>

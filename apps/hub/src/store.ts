@@ -125,7 +125,7 @@ export class Store {
         return;
       case "PaymentInvoiced": {
         const p = this.mustPayment(e.paymentId);
-        if (p.status === "pending") this.putPayment({ ...p, invoiceAddress: e.invoiceAddress, paymentHash: e.paymentHash });
+        if (p.status === "pending") this.putPayment({ ...p, invoiceAddress: e.invoiceAddress, paymentHash: e.paymentHash, ...(e.payeePubkey ? { payeePubkey: e.payeePubkey } : {}) });
         return;
       }
       case "PaymentSettled": {
@@ -136,7 +136,7 @@ export class Store {
         // A payment that really happened is always recorded as succeeded. It settles the obligation
         // only if it matches what is still owed; otherwise it is kept as an overpayment to resolve by hand.
         this.putPayment({
-          ...p, status: "succeeded", paymentHash: e.paymentHash, feeMinor: e.feeMinor, needsOperator: false, ...(e.at ? { settledAt: e.at } : {}),
+          ...p, status: "succeeded", paymentHash: e.paymentHash, feeMinor: e.feeMinor, needsOperator: false, ...(e.at ? { settledAt: e.at } : {}), ...(e.preimage ? { preimage: e.preimage } : {}),
           error: fits ? null : "OVERPAID: this share was already settled when the payment completed; settle the difference by hand.",
         });
         if (fits) this.putObligation(settle(o, p.amountMinor));
@@ -232,6 +232,8 @@ export class Store {
       recent: done.slice(0, recent).map((p) => ({ paymentHash: p.paymentHash, amountMinor: p.amountMinor, feeMinor: p.feeMinor, at: p.settledAt ?? p.createdAt })),
     };
   }
+
+  paymentByHash(hash: string) { return this.one<Payment>("SELECT data FROM payments WHERE json_extract(data, '$.paymentHash') = ? AND status = 'succeeded'", hash); }
 
   /** Id of the newest event for a trip. Every change to a trip is an event, so this versions the trip view. */
   tripVersion(tripId: string): number {

@@ -15,7 +15,7 @@
 import { ulid } from "ulid";
 import type { LedgerEvent, Member, Payment, Trip } from "@evenlane/shared";
 import { computeOffsets, remaining } from "@evenlane/ledger";
-import { FiberError, publicFiberMessage, type FiberPayResult, type FiberPort } from "@evenlane/fiber-port";
+import { FiberError, hashPreimage, publicFiberMessage, type FiberPayResult, type FiberPort } from "@evenlane/fiber-port";
 import type { Store } from "./store.ts";
 
 export class HttpError extends Error {
@@ -143,7 +143,7 @@ export class PaymentEngine {
       return { payment: this.store.payment(started.id)!, failure: { code: e.code, status: e.httpStatus, message: e.publicMessage } };
     };
 
-    let inv: { invoiceAddress: string; paymentHash: string };
+    let inv: { invoiceAddress: string; paymentHash: string; payeePubkey?: string | null };
     try {
       const memo = this.store.receipt(receiptId)?.memo ?? "share";
       inv = await this.port.createInvoice({ creditorMemberId: creditorId, amountMinor: started.amountMinor, memo: `evenlane ${memo} ${started.obligationId}`, asset: trip.asset });
@@ -151,7 +151,7 @@ export class PaymentEngine {
       // No payment can exist before the invoice does.
       return fail(e instanceof FiberError ? e : new FiberError("INVOICE_FAILED", String((e as Error).message), 502, { notSent: true }));
     }
-    this.store.append(trip.id, [{ type: "PaymentInvoiced", paymentId: started.id, invoiceAddress: inv.invoiceAddress, paymentHash: inv.paymentHash }]);
+    this.store.append(trip.id, [{ type: "PaymentInvoiced", paymentId: started.id, invoiceAddress: inv.invoiceAddress, paymentHash: inv.paymentHash, payeePubkey: inv.payeePubkey ?? null }]);
 
     // Creating the invoice took time. If the share was settled meanwhile (a late success on an
     // earlier attempt) or this payment was resolved by the operator, do not send.
@@ -196,9 +196,13 @@ export class PaymentEngine {
       if (r.status !== "succeeded") return current;
       this.log.warn({ paymentId, previous: current.error }, "LATE SUCCESS: a payment recorded as not sent did complete");
     }
+    const hash = r.paymentHash || current.paymentHash!;
+    // Keep the secret only if it really is the preimage of this payment's hash.
+    const preimage = r.preimage && hashPreimage(r.preimage) === hash.toLowerCase() ? r.preimage : null;
+    if (r.preimage && !preimage) this.log.warn({ paymentId }, "node reported a preimage that does not match the payment hash; not stored");
     const ev: LedgerEvent =
       r.status === "succeeded"
-        ? { type: "PaymentSettled", paymentId, paymentHash: r.paymentHash || current.paymentHash!, feeMinor: r.feeMinor ?? "0", at: now() }
+        ? { type: "PaymentSettled", paymentId, paymentHash: hash, feeMinor: r.feeMinor ?? "0", at: now(), preimage }
         : { type: "PaymentFailed", paymentId, error: `PAYMENT_FAILED: ${r.error ?? "The Fiber payment failed."}` };
     this.store.append(current.tripId, [ev]);
     return this.store.payment(paymentId)!;

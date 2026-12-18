@@ -47,6 +47,8 @@ export type AppOptions = PaymentOptions & {
   settlement?: "organizer" | "any";
   /** Payments one client may start per hour. Off when 0 or unset. */
   payLimitPerHour?: number;
+  /** Operator switch: refuse new payments (503) while nodes are restored or the channel is checked. */
+  paymentsFrozen?: boolean;
   /** Network reported by /api/health. */
   network?: string;
   /** The pay route answers within this long; the flow continues and the client polls. */
@@ -237,6 +239,22 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
     });
 
     /** Public preview for the share link: trip name and member names only. */
+    /**
+     * Public proof of one settled payment: the invoice the payee's node signed, and the secret the
+     * payer's node learned by paying it. Anyone can check sha256(preimage) = paymentHash.
+     */
+    api.get<{ Params: { paymentHash: string } }>("/api/proof/:paymentHash", async (req) => {
+      const h = req.params.paymentHash.toLowerCase();
+      if (!/^0x[0-9a-f]{64}$/.test(h)) throw new HttpError(400, "BAD_REQUEST", "Not a payment hash.");
+      const p = store.paymentByHash(h);
+      if (!p) throw new HttpError(404, "NOT_FOUND", "No settled payment with that hash.");
+      return {
+        paymentHash: p.paymentHash, preimage: p.preimage ?? null, invoiceAddress: p.invoiceAddress, payeePubkey: p.payeePubkey ?? null,
+        amountMinor: p.amountMinor, feeMinor: p.feeMinor, settledAt: p.settledAt ?? null, network: opts.network ?? "testnet",
+        custody: p.payerNode ? "hub" : "member",
+      };
+    });
+
     api.get<{ Params: { joinCode: string } }>("/api/join/:joinCode", async (req) => {
       const trip = store.tripByJoinCode(normalizeJoinCode(req.params.joinCode));
       if (!trip) throw new HttpError(404, "JOIN_CODE", "No trip with that join code.");
@@ -290,6 +308,7 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
 
     api.post<{ Params: { tripId: string; obligationId: string } }>("/api/trips/:tripId/obligations/:obligationId/pay", payLimit, async (req, reply) => {
       const { member, trip } = authTrip(req, req.params.tripId);
+      if (opts.paymentsFrozen) throw new HttpError(503, "PAYMENTS_PAUSED", "Payments are paused for node maintenance. Nothing was sent. Try again later.");
       const body = parse(PayBody, req.body ?? {});
       const { payment, done } = await payments.start(trip, member, req.params.obligationId, body.expectedAmountMinor);
       // Answer within a bounded time. The flow keeps going; the client polls GET /payments/:id.

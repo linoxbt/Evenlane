@@ -38,8 +38,9 @@ const port = (extra: Partial<ConstructorParameters<typeof LiveFiberPort>[0]> = {
   });
 const HASH = "0x" + "ab".repeat(32);
 
-test("createInvoice sends the spec'd fields and the hash is sha256(preimage)", async () => {
-  const calls = stubNode((m, p) => (m === "new_invoice" ? { result: { invoice_address: "fibt1abc", invoice: { data: { payment_hash: "0x" + createHash("sha256").update(Buffer.from(p.payment_preimage.slice(2), "hex")).digest("hex") } } } } : { result: {} }));
+test("createInvoice lets the payee node generate the secret, and returns the node's hash and payee key", async () => {
+  const PK = "03" + "cd".repeat(32);
+  const calls = stubNode((m) => (m === "new_invoice" ? { result: { invoice_address: "fibt1abc", invoice: { data: { payment_hash: HASH.toUpperCase(), attrs: [{ description: "d" }, { payee_public_key: PK }] } } } } : { result: {} }));
   const inv = await port().createInvoice({ creditorMemberId: "ada", amountMinor: "333333333", memo: "dinner", asset });
   const p = calls[0].params;
   assert.equal(calls[0].url, PAYEE);
@@ -47,13 +48,16 @@ test("createInvoice sends the spec'd fields and the hash is sha256(preimage)", a
   assert.equal(p.currency, "Fibt");
   assert.equal(p.final_expiry_delta, "0x36ee800");
   assert.equal(p.hash_algorithm, "sha256");
+  assert.equal(p.payment_preimage, undefined, "the hub must not choose the payment secret");
   assert.equal(p.payment_hash, undefined);
-  assert.equal(inv.invoiceAddress, "fibt1abc");
-  assert.equal(inv.paymentHash, "0x" + createHash("sha256").update(Buffer.from(p.payment_preimage.slice(2), "hex")).digest("hex"));
+  assert.deepEqual(inv, { invoiceAddress: "fibt1abc", paymentHash: HASH, payeePubkey: PK });
+  // No hash from the node: nothing can be tracked, so it fails before any payment exists.
+  stubNode(() => ({ result: { invoice_address: "fibt1abc", invoice: { data: {} } } }));
+  await assert.rejects(port().createInvoice({ creditorMemberId: "ada", amountMinor: "1", memo: "x", asset }), (e: FiberError) => e.code === "INVOICE_FAILED" && e.notSent);
 });
 
 test("createInvoice retries once with final_cltv when the field is unknown, and failures are notSent", async () => {
-  const calls = stubNode((_m, p) => (p.final_expiry_delta ? { error: { code: -32602, message: "unknown field `final_expiry_delta`" } } : { result: { invoice_address: "fibt1x" } }));
+  const calls = stubNode((_m, p) => (p.final_expiry_delta ? { error: { code: -32602, message: "unknown field `final_expiry_delta`" } } : { result: { invoice_address: "fibt1x", invoice: { data: { payment_hash: HASH } } } }));
   const lp = port();
   await lp.createInvoice({ creditorMemberId: "ada", amountMinor: "1", memo: "x", asset });
   assert.deepEqual(calls.map((c) => Object.keys(c.params).includes("final_cltv")), [false, true]);
@@ -106,7 +110,11 @@ test("send_payment errored but the node has a session -> its real status is retu
 
 test("getPayment maps status and hex fee; unknown hash -> PAYMENT_NOT_FOUND; node text is sanitized", async () => {
   stubNode(() => ({ result: { payment_hash: HASH.toUpperCase(), status: "Success", fee: "0x3e8" } }));
-  assert.deepEqual(await port().getPayment({ debtorMemberId: "bao", paymentHash: HASH }), { paymentHash: HASH, status: "succeeded", feeMinor: "1000", error: null });
+  assert.deepEqual(await port().getPayment({ debtorMemberId: "bao", paymentHash: HASH }), { paymentHash: HASH, status: "succeeded", feeMinor: "1000", error: null, preimage: null });
+  // A settled payment carries the secret the payer node learned.
+  const PRE = "0x" + "11".repeat(32);
+  stubNode(() => ({ result: { payment_hash: HASH, status: "Success", fee: "0x0", payment_preimage: PRE.toUpperCase().replace("0X", "0x") } }));
+  assert.equal((await port().getPayment({ debtorMemberId: "bao", paymentHash: HASH })).preimage, PRE);
   stubNode(() => ({ result: { status: "Failed", failed_error: "no route via 10.0.0.9:8119 see https://x.y/z" } }));
   const f = await port().getPayment({ debtorMemberId: "bao", paymentHash: HASH });
   assert.equal(f.status, "failed");
@@ -181,4 +189,12 @@ test("auto binding: unmapped members fall back to autoRole; two guests on one no
 test("there is no simulated mode: FIBER_MODE=mock and missing RPC addresses are refused", () => {
   assert.throws(() => fiberPortFromEnv({ FIBER_MODE: "mock" }), /not supported/);
   assert.throws(() => fiberPortFromEnv({}), /EVENLANE_PAYER_RPC_URL/);
+});
+
+test("parseInvoice reads amount, hash, payee key and expiry; a node parse error is BAD_INVOICE", async () => {
+  const PK = "02" + "ef".repeat(32);
+  stubNode(() => ({ result: { invoice: { amount: "0x5f5e100", currency: "Fibt", data: { timestamp: "0x" + (1_700_000_000_000).toString(16), payment_hash: HASH, attrs: [{ expiry_time: "0xe10" }, { payee_public_key: PK }] } } } }));
+  assert.deepEqual(await port().parseInvoice("fibt1"), { amountMinor: "100000000", currency: "Fibt", paymentHash: HASH, payeePubkey: PK, expiresAt: new Date(1_700_000_000_000 + 3600_000).toISOString() });
+  stubNode(() => ({ error: { code: -32602, message: "invalid invoice" } }));
+  await assert.rejects(port().parseInvoice("nope"), { code: "BAD_INVOICE" });
 });

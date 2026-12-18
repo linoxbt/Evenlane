@@ -65,6 +65,7 @@ export function forget(tripId: string) {
 
 type Joined = { trip: Trip; member: PublicMember; token: string };
 export type NetworkStats = { tabs: number; people: number; receipts: number; payments: number; settledMinor: string; recent: { paymentHash: string | null; amountMinor: string; feeMinor: string | null; at: string }[] };
+export type PaymentProof = { paymentHash: string; preimage: string | null; invoiceAddress: string | null; payeePubkey: string | null; amountMinor: string; feeMinor: string | null; settledAt: string | null; network: string; custody: "hub" | "member" };
 export type JoinPreview = { tripId: string; tripName: string; members: string[] };
 
 // Conditional loads: the hub answers 304 when the tab has not changed since the last load.
@@ -73,6 +74,7 @@ const lastView = new Map<string, { etag: string; view: TripView }>();
 export const api = {
   health: () => call<{ ok: boolean; fiberMode: "live"; network: string; settlement?: "organizer" | "any" }>("GET", "/health").then((r) => r.data),
   stats: () => call<NetworkStats>("GET", "/stats").then((r) => r.data),
+  proof: (hash: string) => call<PaymentProof>("GET", `/proof/${encodeURIComponent(hash)}`).then((r) => r.data),
   async createTrip(name: string, displayName: string) {
     const { data } = await call<Joined>("POST", "/trips", { name, displayName, asset: { kind: "ckb", network: "testnet" } });
     remember(data.trip, data.member, data.token);
