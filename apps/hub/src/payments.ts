@@ -136,6 +136,15 @@ export class PaymentEngine {
     }
     this.store.append(trip.id, [{ type: "PaymentInvoiced", paymentId: started.id, invoiceAddress: inv.invoiceAddress, paymentHash: inv.paymentHash }]);
 
+    // Creating the invoice took time. If the share was settled meanwhile (a late success on an
+    // earlier attempt) or this payment was resolved by the operator, do not send.
+    const now = this.store.payment(started.id);
+    const ob = this.store.obligation(started.obligationId);
+    if (!now || now.status !== "pending" || !ob || ob.status !== "open") {
+      if (now && now.status !== "pending") return { payment: now };
+      return fail(new FiberError("SHARE_CHANGED", "The share changed before sending.", 409, { notSent: true, publicMessage: "This share changed while the payment was being prepared. Nothing was sent." }));
+    }
+
     let payment: Payment;
     try {
       const r = await this.port.payInvoice({ debtorMemberId: debtorId, invoiceAddress: inv.invoiceAddress, amountMinor: started.amountMinor, asset: trip.asset, payerNode: started.payerNode });
@@ -219,12 +228,12 @@ export class PaymentEngine {
     return this.store.payment(p.id)!;
   }
 
-  /** Re-check payments only inferred as never sent, in case the node later reports success. */
+  /** Re-check payments inferred as never sent (or rejected by the node), in case the node later reports success. */
   private async recheckInferred(): Promise<number> {
     let changed = 0;
     const since = new Date(Date.now() - this.recheckForMs).toISOString();
     for (const p of this.store.failedPaymentsSince(since)) {
-      if (!p.paymentHash || !p.error?.startsWith("NOT_SENT")) continue;
+      if (!p.paymentHash || !/^(NOT_SENT|PAYMENT_REJECTED)\b/.test(p.error ?? "")) continue;
       const last = this.lastRecheck.get(p.id) ?? 0;
       if (Date.now() - last < this.recheckEveryMs) continue;
       this.lastRecheck.set(p.id, Date.now());
