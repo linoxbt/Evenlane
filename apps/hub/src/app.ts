@@ -1,5 +1,4 @@
 // HTTP API (docs/SPEC.md §13). All routes live under /api.
-import proxyAddr from "@fastify/proxy-addr";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
 import fastifyHelmet from "@fastify/helmet";
@@ -30,6 +29,7 @@ export type AppOptions = PaymentOptions & {
   /**
    * Number of reverse proxies in front of the hub (Railway: 1). The client address is taken that many
    * hops from the right of X-Forwarded-For, so a forged left-hand entry is ignored. 0 = no proxy.
+   * Only set it when the hub is reachable solely through those proxies.
    */
   trustProxy?: number;
   /** Requests per minute per client. Lower for the routes that create rows. Off when 0. */
@@ -55,12 +55,13 @@ const now = () => new Date().toISOString();
 
 const LEDGER_STATUS: Record<string, number> = { ALREADY_PAID: 409, AMOUNT_MISMATCH: 422 };
 
-// Proxies run on private networks. Trust at most `hops` of them, counted from the socket, and only
-// if each is on a private or loopback address; the client is the next address to the left.
-const privateNet = proxyAddr.compile(["loopback", "uniquelocal", "linklocal", "100.64.0.0/10"]);
+// Trust exactly `hops` proxies, counted from the socket, whatever their address (Railway's edge uses
+// public addresses). The client is the address `hops` entries from the right of X-Forwarded-For, the
+// one the proxy itself appended, so entries a client forges further left are ignored. Only set this
+// when the hub cannot be reached except through those proxies.
 function proxyTrust(hops: number): false | ((addr: string, i: number) => boolean) {
   if (!(hops > 0)) return false;
-  return (addr, i) => i < hops && privateNet(addr, i);
+  return (_addr, i) => i < hops;
 }
 
 export function buildApp(opts: AppOptions): FastifyInstance & { payments: PaymentEngine } {
