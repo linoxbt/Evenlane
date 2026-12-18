@@ -84,8 +84,8 @@ code { font-family: var(--mono); }
 .avatar-stack .avatar + .avatar { margin-left: -7px; }
 
 /* phone frame */
-.landing-art { position: relative; height: 600px; display: none; }
-@media (min-width: 900px) { .landing-art { display: block; } }
+.landing-art { position: relative; height: 610px; display: block; }
+@media (max-width: 899px) { .landing-art .float, .landing-art .shape { display: none; } .landing-art .phone { transform: translateX(-50%); } }
 .shape { position: absolute; border-radius: 48px; }
 .shape.mint { width: 380px; height: 460px; background: var(--mint); left: 12%; top: 70px; transform: rotate(-9deg); }
 .shape.butter { width: 340px; height: 420px; background: var(--butter); left: 30%; top: 40px; transform: rotate(7deg); opacity: 0.9; }
