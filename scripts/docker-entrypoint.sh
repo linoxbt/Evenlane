@@ -30,10 +30,22 @@ case "$db_dir" in
     mkdir -p "$db_dir"
     chown "$uid:$gid" "$db_dir" ;;
 esac
-if [ "${EVENLANE_RUN_NODES:-}" = "1" ]; then
+nodes_dir="${EVENLANE_NODES_DIR:-/data/fiber}"
+role="${EVENLANE_ROLE:-}"
+if [ "$role" = "nodes" ] && [ ! -f "$nodes_dir/a/config.yml" ] && [ -n "${EVENLANE_IMPORT_URL:-}" ]; then
+  # Separate nodes service, first boot: take the node state from the hub service, exactly once.
+  # Retries while the hub has not started serving it yet (it serves only with its nodes stopped).
+  mkdir -p "$nodes_dir"
+  tries=0
+  until node /app/scripts/fiber-transfer.mjs fetch "$EVENLANE_IMPORT_URL" "$nodes_dir"; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 60 ]; then echo "evenlane-entrypoint: no node state received; stopping" >&2; exit 1; fi
+    sleep 10
+  done
+fi
+if [ "$role" = "nodes" ] || [ "${EVENLANE_RUN_NODES:-}" = "1" ]; then
   # Hosted live mode: unpack the demo node folders onto the volume once, then supervise
   # fnn (payer + payee) and the hub together as the unprivileged user.
-  nodes_dir="${EVENLANE_NODES_DIR:-/data/fiber}"
   if [ ! -f "$nodes_dir/a/config.yml" ]; then
     # The bundle is a snapshot from first deploy. Its channel state is old: a node that starts
     # from stale channel state can broadcast a revoked commitment and lose the channel funds.
@@ -65,8 +77,28 @@ if [ "${EVENLANE_RUN_NODES:-}" = "1" ]; then
   fi
   ls -1t "$backup_dir"/fiber-*.tgz 2>/dev/null | tail -n +"$(( ${EVENLANE_BACKUP_KEEP:-10} + 1 ))" | xargs -r rm -f
   chmod -R go-rwx "$backup_dir"
+  if [ "$role" = "nodes" ]; then
+    # RPC reachable from the private network, so biscuit auth is required (fnn refuses otherwise).
+    : "${EVENLANE_RPC_BISCUIT_PUBLIC_KEY:?EVENLANE_RPC_BISCUIT_PUBLIC_KEY is required for the nodes service}"
+    if [ -f /proc/net/if_inet6 ]; then any="[::]"; else any="0.0.0.0"; fi
+    for n in a b; do
+      cfg="$nodes_dir/$n/config.yml"
+      sed -i -E '/^  biscuit_public_key:/d' "$cfg"
+      sed -i -E "s|^  listening_addr: \"[^\"]*:(82[0-9]7)\"|  listening_addr: \"$any:\\1\"\n  biscuit_public_key: \"$EVENLANE_RPC_BISCUIT_PUBLIC_KEY\"|" "$cfg"
+      grep -q '^  biscuit_public_key:' "$cfg" || { echo "evenlane-entrypoint: could not set RPC auth in $cfg" >&2; exit 1; }
+    done
+  fi
   chown -R "$uid:$gid" "$nodes_dir"
   chmod -R go-rwx "$nodes_dir"
+  if [ "$role" = "nodes" ]; then
+    # Nodes only: the supervised third process is the health endpoint, not the hub.
+    exec setpriv --reuid="$uid" --regid="$gid" --init-groups -- /usr/local/bin/evenlane-supervise node /app/scripts/fiber-transfer.mjs health
+  fi
   exec setpriv --reuid="$uid" --regid="$gid" --init-groups -- /usr/local/bin/evenlane-supervise "$@"
+fi
+if [ "${EVENLANE_EXPORT_FIBER:-}" = "1" ] && [ -f "$nodes_dir/a/config.yml" ]; then
+  # Hub without nodes, moving them to the nodes service: hand the stopped node state over once.
+  chown -R "$uid:$gid" "$nodes_dir"
+  setpriv --reuid="$uid" --regid="$gid" --init-groups -- node /app/scripts/fiber-transfer.mjs serve "$nodes_dir" &
 fi
 exec setpriv --reuid="$uid" --regid="$gid" --init-groups -- "$@"
