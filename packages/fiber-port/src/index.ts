@@ -179,6 +179,16 @@ const SEND_TIMEOUT_120S = "0x78";
 
 // ---------------- live (§11) ----------------
 
+export type RebalanceResult = {
+  action: "none" | "moved" | "failed" | "pending";
+  reason?: string;
+  amountMinor?: string;
+  paymentHash?: string;
+  /** Balances before the run, from the payer node's side. */
+  payerMinor?: string;
+  payeeMinor?: string;
+};
+
 export type LiveConfig = {
   payer: NodeConf;
   payee: NodeConf;
@@ -245,6 +255,52 @@ export class LiveFiberPort implements FiberPort {
       this.pubkeys.set(role, info.pubkey);
       this.log(`${role} node pubkey=${info.pubkey} version=${info.version} chain_hash=${info.chain_hash} channels=${info.channel_count}`);
     }
+  }
+
+  /**
+   * Channel rebalancing. Guests always pay payer -> payee, so the payer side drains over time.
+   * When the payer node's share of the channel falls below `lowPct` of capacity, the payee node
+   * pays an invoice created by the payer node, moving funds back toward half. Both nodes belong to
+   * the hub, so this is a transfer between its own nodes, not a member payment.
+   */
+  async rebalance(opts: { lowPct?: number; maxMoveMinor?: bigint; network?: "testnet" | "mainnet" } = {}): Promise<RebalanceResult> {
+    const lowPct = BigInt(opts.lowPct ?? 40);
+    const maxMove = opts.maxMoveMinor ?? 50_000_000_000n; // 500 CKB per run
+    const payeeKey = await this.pubkey("payee");
+    const payerKey = await this.pubkey("payer");
+    const fromPayer = await rpc<any>(this.cfg.payer, "list_channels", { pubkey: payeeKey }, 10_000);
+    const ch = (fromPayer?.channels ?? []).find((c: any) => isChannelReady(c.state));
+    if (!ch) return { action: "none", reason: "no ready channel" };
+    const local = BigInt(ch.local_balance ?? "0x0");
+    const remote = BigInt(ch.remote_balance ?? "0x0");
+    const total = local + remote;
+    const base = { payerMinor: local.toString(), payeeMinor: remote.toString() };
+    if (total === 0n || local * 100n >= total * lowPct) return { action: "none", reason: "balanced", ...base };
+    // What the payee node can actually send (its view excludes its own reserve and in-flight TLCs).
+    const fromPayee = await rpc<any>(this.cfg.payee, "list_channels", { pubkey: payerKey }, 10_000);
+    const pch = (fromPayee?.channels ?? []).find((c: any) => c.channel_id === ch.channel_id) ?? (fromPayee?.channels ?? [])[0];
+    const payeeSpendable = pch ? BigInt(pch.local_balance ?? "0x0") - BigInt(pch.offered_tlc_balance ?? "0x0") : 0n;
+    let amount = total / 2n - local;
+    if (amount > maxMove) amount = maxMove;
+    if (amount > payeeSpendable - 100_000_000n) amount = payeeSpendable - 100_000_000n; // keep 1 CKB margin
+    if (amount < 100_000_000n) return { action: "none", reason: "too little to move", ...base };
+    const inv = await rpc<any>(this.cfg.payer, "new_invoice", {
+      amount: minorToHex(amount.toString()),
+      currency: opts.network === "mainnet" ? "Fibb" : "Fibt",
+      description: "evenlane rebalance",
+      expiry: INVOICE_EXPIRY_1H,
+      hash_algorithm: "sha256",
+      [this.expiryField]: FINAL_EXPIRY_DELTA_16H,
+    });
+    const hash: string = inv?.invoice?.data?.payment_hash;
+    const sent = await rpc<any>(this.cfg.payee, "send_payment", { invoice: inv.invoice_address, max_fee_amount: MAX_FEE_1CKB, timeout: SEND_TIMEOUT_120S }, 130_000);
+    let status: string = sent?.status ?? "Created";
+    for (let i = 0; i < 60 && status !== "Success" && status !== "Failed"; i++) {
+      await new Promise((ok) => setTimeout(ok, 1000));
+      status = (await rpc<any>(this.cfg.payee, "get_payment", { payment_hash: hash }, 10_000))?.status ?? status;
+    }
+    this.log(`rebalance moved ${amount} payee->payer: ${status} ${hash}`);
+    return { action: status === "Success" ? "moved" : status === "Failed" ? "failed" : "pending", amountMinor: amount.toString(), paymentHash: hash, ...base };
   }
 
   async checkRoute(input: { debtorMemberId: string; creditorMemberId: string; amountMinor: string }): Promise<void> {
