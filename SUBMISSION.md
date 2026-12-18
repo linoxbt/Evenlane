@@ -4,9 +4,11 @@
 
 ## Project summary
 
-Evenlane is a group tab that settles over Fiber. One person pays the bill and adds the receipt. Evenlane splits it exactly to the shannon, shows everyone a netted "who owes whom", and each person pays their share with one tap. The payment goes from their Fiber node to the payer's node over a channel, and the payment hash is the receipt. Evenlane never holds a balance. (In this demo the hub also drives both demo nodes; see below.)
+Evenlane is a group tab that settles over Fiber. One person pays the bill and adds the receipt. Evenlane splits it exactly to the shannon, shows everyone a netted "who owes whom", and each person pays their share with one tap. Each share is a real Fiber payment over a CKB payment channel, and both people see the same payment hash. Evenlane never pools money. (On the hosted demo the hub drives two shared testnet nodes; see below.)
 
 ## Team
+
+CKBoost form answers, one per field, are drafted in [docs/ckboost-answers.md](docs/ckboost-answers.md).
 
 - Team name: *[fill in]*
 - Members: *[fill in]*
@@ -49,11 +51,11 @@ Groups who settle up with each other again and again: flatmates, friends on a tr
 4. The debtor's node pays: `send_payment` with `max_fee_amount` 1 CKB and a 120 s timeout. The hub refuses any single payment above a configurable cap (default 1000 CKB).
 5. The hub polls `get_payment` until `Success`, then records `PaymentSettled` and marks the obligation paid.
 
-**Safe retries.** If `send_payment` times out or the connection drops, the hub does not know whether money moved, so the payment stays *pending* and the hub keeps asking `get_payment`. A payment is always checked on the node that sent it (recorded with the payment), and is only marked failed when that same node confirms nothing was sent. That conclusion is re-checked for a day, and a late success is still recorded. A second tap on Pay while one is pending is refused, Pay charges only the amount the person confirmed, and a payment unresolved for 30 minutes is flagged for the operator (`scripts/resolve-payment.ts`) instead of being guessed. The payment hash, which equals sha256(preimage), is shown to both people as the receipt.
+**Safe retries.** If `send_payment` times out or the connection drops, the hub does not know whether money moved, so the payment stays *pending* and the hub keeps asking `get_payment`. A payment is always checked on the node that sent it (recorded with the payment), and is only marked failed when that same node confirms nothing was sent. That conclusion is re-checked for a day, and a late success is still recorded. A second tap on Pay while one is pending is refused, Pay charges only the amount the person confirmed, and a payment unresolved for 30 minutes is flagged for the operator (`scripts/resolve-payment.ts`) instead of being guessed. The payment hash is shown to both people. Because the hub creates the payment secret in this demo, the hash lets the two people match the payment, but it isn't proof to an outsider; storing and showing the secret is on the roadmap.
 
 There is no simulated payment mode in the product: the hub only starts with two Fiber node RPC addresses. The automated tests use an in-memory fake of the same interface, kept under `packages/fiber-port/test/`.
 
-**Tests:** `npm test` runs 42 tests with no network access: the money rules and offsets, the live Fiber adapter against a stubbed node (invoice fields, timeouts, rejected payments, error text never leaking node URLs), HTTP flows, replay, concurrent and retried payments, the sweeper, rate limits and security headers.
+**Tests:** `npm test` runs 57 tests (CI runs them on every push) with no network access: the money rules and offsets, the live Fiber adapter against a stubbed node (invoice fields, timeouts, rejected payments, error text never leaking node URLs), HTTP flows, replay, concurrent and retried payments, the sweeper, rate limits and security headers.
 
 **Hardening:** security headers and a strict Content Security Policy, per-IP rate limits (tighter on create, join and pay; counted per client address as reported by the proxy, e.g. Railway's `X-Real-IP`, so forged headers are ignored), input caps (u128 amounts, 50 members, 500 receipts per tab), unprivileged container user, clean shutdown on `SIGTERM`.
 
