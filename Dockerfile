@@ -37,8 +37,7 @@ RUN chmod 0755 /usr/local/bin/evenlane-entrypoint && mkdir -p /data && chown nod
 ENV FIBER_MODE=mock \
     DATABASE_PATH=/data/evenlane.sqlite \
     WEB_DIST=/app/apps/web/dist \
-    HOST=0.0.0.0 \
-    TRUST_PROXY=1
+    HOST=0.0.0.0
 EXPOSE 8787
 # Starts as root only long enough to give the (root-owned) volume to the node user.
 ENTRYPOINT ["evenlane-entrypoint"]

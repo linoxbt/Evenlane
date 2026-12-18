@@ -32,6 +32,11 @@ export type AppOptions = PaymentOptions & {
    * Only set it when the hub is reachable solely through those proxies.
    */
   trustProxy?: number;
+  /**
+   * Header a trusted proxy sets to the client's address, overwriting anything the client sent
+   * (Railway: x-real-ip). When set, rate limits are counted per that address.
+   */
+  clientIpHeader?: string;
   /** Requests per minute per client. Lower for the routes that create rows. Off when 0. */
   rateLimitPerMin?: number;
   /** The pay route answers within this long; the flow continues and the client polls. */
@@ -90,7 +95,13 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
     },
     crossOriginEmbedderPolicy: false,
   });
-  if (rate > 0) app.register(fastifyRateLimit, { global: true, max: rate, timeWindow: "1 minute" });
+  const ipHeader = opts.clientIpHeader?.trim().toLowerCase() || null;
+  const clientKey = (req: FastifyRequest): string => {
+    const v = ipHeader ? req.headers[ipHeader] : undefined;
+    const first = (Array.isArray(v) ? v[0] : v)?.split(",")[0]?.trim();
+    return first || req.ip;
+  };
+  if (rate > 0) app.register(fastifyRateLimit, { global: true, max: rate, timeWindow: "1 minute", keyGenerator: clientKey });
   /** Tighter limit for routes that create rows or spend. */
   const strict = rate > 0 ? { config: { rateLimit: { max: Math.max(5, Math.floor(rate / 10)), timeWindow: "1 minute" } } } : {};
 

@@ -83,6 +83,7 @@ All settings are environment variables; see [.env.example](.env.example).
 | `HOST`, `HUB_PORT` (or `PORT`) | `127.0.0.1`, `8787` | where the hub listens |
 | `DATABASE_PATH` | `./data/evenlane.sqlite` | SQLite file (event log + projection) |
 | `WEB_DIST` | `./apps/web/dist` | built web app served by the hub |
+| `CLIENT_IP_HEADER` | none | a header the proxy overwrites with the client address; rate limits count per that address (Railway: `x-real-ip`) |
 | `TRUST_PROXY` | `0` | number of reverse proxies in front of the hub (Railway: `1`). The client address is read that many entries from the right of `X-Forwarded-For`, so a forged entry cannot dodge rate limits. Set it only when the hub is reachable solely through the proxy |
 | `RATE_LIMIT_PER_MIN` | `300` | requests per minute per IP; creating, joining and paying get a tenth of that |
 | `EVENLANE_MAX_PAYMENT_MINOR` | `100000000000` (1000 CKB) | largest single payment the hub will send |
