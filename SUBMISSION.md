@@ -24,8 +24,9 @@ Groups who settle up with each other again and again: flatmates, friends on a tr
 
 ## Video demonstration
 
-- [docs/evenlane-demo.mp4](docs/evenlane-demo.mp4) (2 min 4 s). *[Add a YouTube/Drive link if CKBoost needs a URL.]*
-- It shows Ada, Bao and Cho on three phones. Ada creates a tab and shares the link, the others join, and Ada adds a 10 CKB dinner split three ways. Bao adds a 3 CKB taxi shared only with Ada, the two debts cancel out, and Bao pays the remaining 1.83333333 CKB over a real Fiber testnet channel. The hash appears on both phones. A card then shows `get_payment` on the payer node returning `Success` for the same hash, and a closing card says what the hosted version mocks.
+- [docs/evenlane-demo.mp4](docs/evenlane-demo.mp4) (3 min 5 s, 1080p, narrated). *[Add a YouTube/Drive link if CKBoost needs a URL.]*
+- A narrated motion walkthrough of the hosted app, recorded against the live deployment. Ada starts a tab, Bao and Cho join from the invite link, Ada adds a 10 CKB dinner split three ways, Bao adds a 3 CKB taxi shared with Ada, the debts cancel out, and Bao pays the remaining 1.83333333 CKB as a real Fiber payment on CKB testnet (hash `0x8dc7fac9520e32fbbd2b520cb05b0f524f1647731bbc119dfeb0f8f5ec89f515`). It then explains what happens under the hood (`new_invoice`, `parse_invoice`, `send_payment`, `get_payment`), the payment-safety rules, and why Fiber fits.
+- Narration: the open-source Kokoro-82M text-to-speech model, voice `af_heart`. Music and sound effects were synthesized for this video (no stock or licensed packs).
 
 ## Technical breakdown and how Fiber is used
 
