@@ -111,9 +111,33 @@ test("getPayment maps status and hex fee; unknown hash -> PAYMENT_NOT_FOUND; nod
   const f = await port().getPayment({ debtorMemberId: "bao", paymentHash: HASH });
   assert.equal(f.status, "failed");
   assert.ok(!/10\.0\.0|https/.test(f.error!), f.error!);
+  // Without a recorded payer node, "not found" proves nothing.
   stubNode(() => ({ error: { code: -32000, message: "Payment session not found" } }));
-  await assert.rejects(port().getPayment({ debtorMemberId: "bao", paymentHash: HASH }), { code: "PAYMENT_NOT_FOUND" });
+  await assert.rejects(port().getPayment({ debtorMemberId: "bao", paymentHash: HASH }), { code: "PAYMENT_UNVERIFIABLE" });
   assert.equal(sanitizeNodeText("x".repeat(500)).length, 160);
+});
+
+test("review H1: a payment is checked on the node that sent it; not-found counts only from that same node", async () => {
+  const PK = "02" + "aa".repeat(32);
+  let nodeKey = PK;
+  const calls = stubNode((m) => {
+    if (m === "node_info") return { result: { pubkey: nodeKey } };
+    if (m === "get_payment") return { error: { code: -32000, message: `InvalidParameter: Payment session not found: Hash256(${HASH})` } };
+    return { result: {} };
+  });
+  // Bao has since been rebound to the payee node: the check still goes to the payer node that sent it.
+  const rebound = port({ memberRoles: () => new Map([["bao", "payee"]]) });
+  await assert.rejects(rebound.getPayment({ debtorMemberId: "bao", paymentHash: HASH, payerNode: `payer:${PK}` }), { code: "PAYMENT_NOT_FOUND" });
+  assert.ok(calls.filter((c) => c.method === "get_payment").every((c) => c.url === PAYER));
+  // The payer node was replaced (different pubkey): its "not found" is not evidence.
+  nodeKey = "03" + "bb".repeat(32);
+  await assert.rejects(rebound.getPayment({ debtorMemberId: "bao", paymentHash: HASH, payerNode: `payer:${PK}` }), { code: "PAYER_NODE_CHANGED" });
+  // Only the exact session-not-found answer counts; other "not found" errors are just errors.
+  stubNode(() => ({ error: { code: -32000, message: "Channel not found" } }));
+  await assert.rejects(port().getPayment({ debtorMemberId: "bao", paymentHash: HASH, payerNode: `payer:${PK}` }), { code: "NODE_RPC_ERROR" });
+  // payerNodeFor records role and pubkey.
+  stubNode((m) => (m === "node_info" ? { result: { pubkey: PK } } : { result: {} }));
+  assert.equal(await port().payerNodeFor("bao"), `payer:${PK}`);
 });
 
 test("checkRoute: unbound, cap, not ready, insufficient balance, ok", async () => {

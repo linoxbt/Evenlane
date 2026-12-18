@@ -23,8 +23,8 @@ Built for *Show Me the Use Case: Fiber Network Product Hackathon* (CKB testnet).
 ```
 
 1. **Ledger** (`packages/ledger`): equal split by largest remainder (optionally among a subset of members), exact split validation, obligations toward the payer, pairwise netting, automatic offsets (when two people owe each other, the smaller debt cancels against the larger), settlement. Pure functions; all amounts are integer strings of minor units.
-2. **Hub** (`apps/hub`): HTTP API over an append-only event log. Every write is one SQLite transaction that appends events and updates the projection; a test rebuilds the projection from events and checks it matches. Applying an event twice is harmless, and the database allows only one pending payment per share.
-3. **FiberPort** (`packages/fiber-port`): the only Fiber boundary. `FIBER_MODE=mock` simulates payments (hashes prefixed `mock_`); `FIBER_MODE=live` drives two fnn v0.10.1 nodes over JSON-RPC. Pay = `new_invoice` on the creditor's node → `parse_invoice` amount check on the debtor's node → `send_payment` → poll `get_payment` until `Success`. If the outcome is unclear (a timeout, a dropped connection) the payment stays pending and is checked again; it is only marked failed when the node confirms nothing was sent, so a retry can never pay twice.
+2. **Hub** (`apps/hub`): HTTP API over an append-only event log. Every write is one SQLite transaction that appends events and updates the projection; a test rebuilds the projection from events and checks it matches. Recording the node's answer about a payment twice changes nothing, and the database allows only one pending payment per share.
+3. **FiberPort** (`packages/fiber-port`): the only Fiber boundary. `FIBER_MODE=mock` simulates payments (hashes prefixed `mock_`); `FIBER_MODE=live` drives two fnn v0.10.1 nodes over JSON-RPC. Pay = `new_invoice` on the creditor's node → `parse_invoice` amount check on the debtor's node → `send_payment` → poll `get_payment` until `Success`. If the outcome is unclear (a timeout, a dropped connection) the payment stays pending and is checked again, always on the node that sent it. It is only marked failed when that same node confirms nothing was sent, so a retry can never pay twice. "Never sent" is re-checked for a day afterwards, and a late success is still recorded. Pay also carries the amount the person confirmed, and the hub refuses to charge a different one.
 4. **Web** (`apps/web`): one-column, phone-first UI. Create a tab, share the `/j/<code>` link, add receipts (split equally among chosen people, or exact amounts), see the netted summary, tap Pay, watch the invoice → hash → settled. Members with nothing open can leave a tab.
 
 ## Run it (mock mode, no node needed)
@@ -83,7 +83,7 @@ All settings are environment variables; see [.env.example](.env.example).
 | `HOST`, `HUB_PORT` (or `PORT`) | `127.0.0.1`, `8787` | where the hub listens |
 | `DATABASE_PATH` | `./data/evenlane.sqlite` | SQLite file (event log + projection) |
 | `WEB_DIST` | `./apps/web/dist` | built web app served by the hub |
-| `TRUST_PROXY` | off | set `1` behind a reverse proxy (Railway) so rate limits see the real client IP |
+| `TRUST_PROXY` | `0` | number of reverse proxies in front of the hub (Railway: `1`). Only proxies on private networks are trusted, so a forged `X-Forwarded-For` cannot dodge rate limits |
 | `RATE_LIMIT_PER_MIN` | `300` | requests per minute per IP; creating, joining and paying get a tenth of that |
 | `EVENLANE_MAX_PAYMENT_MINOR` | `100000000000` (1000 CKB) | largest single payment the hub will send |
 | `EVENLANE_LIVE_PROOF_HASH` | none | shown in mock mode as a link to the live proof |
@@ -91,11 +91,23 @@ All settings are environment variables; see [.env.example](.env.example).
 | `EVENLANE_PAYER_BISCUIT`, `EVENLANE_PAYEE_BISCUIT` | none | live: RPC auth tokens, if the nodes require them |
 | `EVENLANE_MEMBER_NODE_MAP`, `EVENLANE_MEMBER_NODE_MAP_FILE` | none | live: which member uses which node (`memberId:payer,memberId:payee`) |
 
-**Binding members to nodes is an operator step.** In live mode a member can only pay or be paid once the operator lists them in the node map. A member's own Fiber pubkey can be saved (`PUT /api/trips/:id/members/me/fiber-pubkey`) but is stored only; it does not route payments yet.
+**Binding members to nodes is an operator step.** In live mode a member can only pay or be paid once the operator lists them in the node map. A member's own Fiber pubkey can be saved (`POST /api/trips/:id/members/me/fiber-pubkey`) but is stored only; it does not route payments yet.
+
+## Payments that need a person
+
+If the hub cannot resolve a payment for 30 minutes (for example the payer node is down), it flags the payment, logs `NEEDS OPERATOR`, and the app tells both people not to pay that share again. The share stays locked, because money may have moved. Check `get_payment` on the payer node for the payment hash, then record what it says:
+
+```bash
+DATABASE_PATH=./data/evenlane.sqlite npx tsx scripts/resolve-payment.ts <paymentId> succeeded
+```
+
+```bash
+DATABASE_PATH=./data/evenlane.sqlite npx tsx scripts/resolve-payment.ts <paymentId> failed "payer node get_payment says Failed"
+```
 
 ## Deploy
 
-`Dockerfile` builds the web app in one stage and runs the hub in a second stage with production dependencies only. The container starts as root just long enough to give the database volume to the `node` user, then drops privileges. `railway.json` uses that Dockerfile and checks `/api/health`. The hub shuts down cleanly on `SIGTERM`: it stops taking requests, lets payments in progress record their result (up to 10 s), then closes the database.
+`Dockerfile` builds the web app in one stage and runs the hub in a second stage with production dependencies only. The container starts as root just long enough to give the database volume to the `node` user, then drops privileges; it refuses to run the hub as root if it cannot. `railway.json` uses that Dockerfile and checks `/api/health`. The hub shuts down cleanly on `SIGTERM`: it stops taking requests, lets payments in progress record their result (up to 10 s), then closes the database.
 
 ## Layout
 
@@ -105,7 +117,7 @@ apps/hub/              Fastify API, SQLite event store, payment sweeper
 packages/ledger/       money rules (pure)
 packages/fiber-port/   FiberPort interface, mock and live adapters
 packages/shared/       types and zod request schemas
-scripts/               node keys, node start, channel open, live demo payment, container entrypoint
+scripts/               node keys, node start, channel open, live demo payment, container entrypoint, resolve a stuck payment
 docs/                  SPEC, pmf, demo notes
 ```
 

@@ -1,4 +1,5 @@
 // HTTP API (docs/SPEC.md §13). All routes live under /api.
+import proxyAddr from "@fastify/proxy-addr";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
 import fastifyHelmet from "@fastify/helmet";
@@ -9,10 +10,10 @@ import { resolve } from "node:path";
 import { ulid } from "ulid";
 import { ZodError, type ZodType } from "zod";
 import {
-  AddReceiptBody, CreateTripBody, JoinTripBody, MAX_MEMBERS, MAX_RECEIPTS, SetPubkeyBody,
+  AddReceiptBody, CreateTripBody, JoinTripBody, MAX_MEMBERS, MAX_RECEIPTS, PayBody, SetPubkeyBody,
   type Asset, type Member, type PublicMember, type Receipt, type Trip, type TripView,
 } from "@evenlane/shared";
-import { LedgerError, issueObligations, netEdges, parseMinor, splitEqual, splitExact } from "@evenlane/ledger";
+import { LedgerError, issueObligations, netEdges, parseMinor, remaining, splitEqual, splitExact } from "@evenlane/ledger";
 import { FiberError, type FiberPort } from "@evenlane/fiber-port";
 import { Store } from "./store.ts";
 import { HttpError, PaymentEngine, type PaymentOptions } from "./payments.ts";
@@ -26,7 +27,11 @@ export type AppOptions = PaymentOptions & {
   webDist?: string | null;
   logger?: boolean;
   /** Trust X-Forwarded-For (set behind a proxy such as Railway) so rate limits apply per client. */
-  trustProxy?: boolean;
+  /**
+   * Number of reverse proxies in front of the hub (Railway: 1). The client address is taken that many
+   * hops from the right of X-Forwarded-For, so a forged left-hand entry is ignored. 0 = no proxy.
+   */
+  trustProxy?: number;
   /** Requests per minute per client. Lower for the routes that create rows. Off when 0. */
   rateLimitPerMin?: number;
   /** The pay route answers within this long; the flow continues and the client polls. */
@@ -50,9 +55,17 @@ const now = () => new Date().toISOString();
 
 const LEDGER_STATUS: Record<string, number> = { ALREADY_PAID: 409, AMOUNT_MISMATCH: 422 };
 
+// Proxies run on private networks. Trust at most `hops` of them, counted from the socket, and only
+// if each is on a private or loopback address; the client is the next address to the left.
+const privateNet = proxyAddr.compile(["loopback", "uniquelocal", "linklocal", "100.64.0.0/10"]);
+function proxyTrust(hops: number): false | ((addr: string, i: number) => boolean) {
+  if (!(hops > 0)) return false;
+  return (addr, i) => i < hops && privateNet(addr, i);
+}
+
 export function buildApp(opts: AppOptions): FastifyInstance & { payments: PaymentEngine } {
   const { store, port } = opts;
-  const app = Fastify({ logger: opts.logger ?? false, trustProxy: opts.trustProxy ?? false, bodyLimit: 64 * 1024 });
+  const app = Fastify({ logger: opts.logger ?? false, trustProxy: proxyTrust(opts.trustProxy ?? 0), bodyLimit: 64 * 1024 });
   const payments = new PaymentEngine(store, port, app.log, opts);
   const payRespondWithinMs = opts.payRespondWithinMs ?? 20_000;
   const rate = opts.rateLimitPerMin ?? 0;
@@ -125,13 +138,19 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
 
   function tripView(trip: Trip, me: Member): TripView {
     const obligations = store.obligations(trip.id);
+    // A share being paid cannot be netted (offsets skip it), so show it as its own line rather than
+    // folding it into a net figure nobody will actually be charged.
+    const locked = new Set(store.pendingPaymentsForTrip(trip.id).map((p) => p.obligationId));
+    const paying = obligations
+      .filter((o) => locked.has(o.id) && o.status === "open")
+      .map((o) => ({ debtorId: o.fromMemberId, creditorId: o.toMemberId, amountMinor: remaining(o).toString(), obligationIds: [o.id], paying: true }));
     return {
       trip,
       me: publicMember(me),
       members: store.members(trip.id).map(publicMember),
       receipts: store.receipts(trip.id),
       obligations,
-      nets: netEdges(obligations).map((e) => ({ ...e, amountMinor: e.amountMinor.toString() })),
+      nets: [...netEdges(obligations.filter((o) => !locked.has(o.id))).map((e) => ({ ...e, amountMinor: e.amountMinor.toString() })), ...paying],
       payments: store.payments(trip.id),
     };
   }
@@ -217,7 +236,8 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
 
     api.post<{ Params: { tripId: string; obligationId: string } }>("/api/trips/:tripId/obligations/:obligationId/pay", strict, async (req, reply) => {
       const { member, trip } = authTrip(req, req.params.tripId);
-      const { payment, done } = await payments.start(trip, member, req.params.obligationId);
+      const body = parse(PayBody, req.body ?? {});
+      const { payment, done } = await payments.start(trip, member, req.params.obligationId, body.expectedAmountMinor);
       // Answer within a bounded time. The flow keeps going; the client polls GET /payments/:id.
       let timer: NodeJS.Timeout | undefined;
       const out = await Promise.race([done, new Promise<null>((r) => (timer = setTimeout(() => r(null), payRespondWithinMs)))]);

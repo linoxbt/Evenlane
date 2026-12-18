@@ -23,13 +23,22 @@ function rateLimitFromEnv(raw: string | undefined): number {
   return 300;
 }
 
+// TRUST_PROXY is the number of proxy hops in front of the hub (Railway: 1). Never "trust everything".
+function proxyHopsFromEnv(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return 0;
+  const n = Number(raw);
+  if (Number.isInteger(n) && n >= 0 && n <= 5) return n;
+  console.error(`[config] TRUST_PROXY=${JSON.stringify(raw)} must be the number of proxy hops (0-5); using 0`);
+  return 0;
+}
+
 const app = buildApp({
   store,
   port,
   liveProofHash: env.EVENLANE_LIVE_PROOF_HASH || null,
   webDist: env.WEB_DIST ?? "./apps/web/dist",
   logger: true,
-  trustProxy: env.TRUST_PROXY === "1",
+  trustProxy: proxyHopsFromEnv(env.TRUST_PROXY),
   rateLimitPerMin: rateLimitFromEnv(env.RATE_LIMIT_PER_MIN),
 });
 

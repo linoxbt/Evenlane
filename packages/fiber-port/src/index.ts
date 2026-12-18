@@ -27,6 +27,8 @@ const PUBLIC_MESSAGES: Record<string, string> = {
   NODE_BAD_RESPONSE: "A Fiber node returned an unexpected answer.",
   NODE_RPC_ERROR: "A Fiber node returned an error.",
   PAYMENT_NOT_FOUND: "The payer's node has no record of this payment.",
+  PAYER_NODE_CHANGED: "The payer's node is not the one that started this payment. It is being checked by hand.",
+  PAYMENT_UNVERIFIABLE: "This payment cannot be checked automatically. It is being checked by hand.",
 };
 export const publicFiberMessage = (code: string) => PUBLIC_MESSAGES[code] ?? "The Fiber payment could not be completed.";
 
@@ -56,9 +58,17 @@ export interface FiberPort {
    * Throws only when nothing was sent (FiberError with notSent = true). Any outcome that may have
    * moved money comes back as a result, with status "pending" when the node's answer is unknown.
    */
-  payInvoice(input: { debtorMemberId: string; invoiceAddress: string; amountMinor: string; asset: Asset }): Promise<FiberPayResult>;
-  /** Throws FiberError PAYMENT_NOT_FOUND when the payer's node has no record of the hash. */
-  getPayment(input: { debtorMemberId: string; paymentHash: string }): Promise<FiberPayResult>;
+  payInvoice(input: { debtorMemberId: string; invoiceAddress: string; amountMinor: string; asset: Asset; payerNode?: string | null }): Promise<FiberPayResult>;
+  /**
+   * Identity of the node that will send this member's payments ("<role>:<pubkey>" in live mode).
+   * Stored on the payment so it is always checked on the node that sent it, whatever the binding says later.
+   */
+  payerNodeFor?(debtorMemberId: string): Promise<string>;
+  /**
+   * Throws FiberError PAYMENT_NOT_FOUND only when the node that sent the payment (`payerNode`) is
+   * reachable, is still the same node, and has no record of the hash. Any doubt is a different error.
+   */
+  getPayment(input: { debtorMemberId: string; paymentHash: string; payerNode?: string | null }): Promise<FiberPayResult>;
 }
 
 // ---------------- mock (§10) ----------------
@@ -69,6 +79,9 @@ export class MockFiberPort implements FiberPort {
   private payments = new Map<string, FiberPayResult>();
 
   async checkRoute(): Promise<void> {}
+  async payerNodeFor(): Promise<string> {
+    return "mock";
+  }
 
   async createInvoice(input: { creditorMemberId: string; amountMinor: string; memo: string; asset: Asset }) {
     const id = ulid();
@@ -117,6 +130,11 @@ export async function rpc<T = any>(node: NodeConf, method: string, params?: Reco
     throw err;
   }
   return json.result as T;
+}
+
+/** fnn v0.10.1 answers get_payment for an unknown hash with "...Payment session not found...". */
+export function isSessionNotFound(e: unknown): boolean {
+  return e instanceof FiberError && e.code === "NODE_RPC_ERROR" && /Payment session not found/i.test(e.message);
 }
 
 /** v0.10.1 ChannelState is tagged ({state_name, state_flags}); accept string forms too. */
@@ -186,10 +204,22 @@ export class LiveFiberPort implements FiberPort {
     return { role, node: role === "payer" ? this.cfg.payer : this.cfg.payee };
   }
 
+  /** The node a stored "<role>:<pubkey>" reference points at. */
+  private nodeByRef(ref: string): { role: "payer" | "payee"; node: NodeConf; pubkey: string } {
+    const [role, pubkey = ""] = ref.split(":");
+    if (role !== "payer" && role !== "payee") throw new FiberError("PAYMENT_UNVERIFIABLE", `Unknown payer node reference ${ref}.`, 409);
+    return { role, node: role === "payer" ? this.cfg.payer : this.cfg.payee, pubkey };
+  }
+
+  async payerNodeFor(debtorMemberId: string): Promise<string> {
+    const { role } = this.nodeFor(debtorMemberId);
+    return `${role}:${await this.pubkey(role)}`;
+  }
+
   async pubkey(role: "payer" | "payee"): Promise<string> {
     const cached = this.pubkeys.get(role);
     if (cached) return cached;
-    const info = await rpc<any>(role === "payer" ? this.cfg.payer : this.cfg.payee, "node_info");
+    const info = await rpc<any>(role === "payer" ? this.cfg.payer : this.cfg.payee, "node_info", undefined, 10_000);
     this.pubkeys.set(role, info.pubkey);
     return info.pubkey;
   }
@@ -210,7 +240,8 @@ export class LiveFiberPort implements FiberPort {
     const creditor = this.nodeFor(input.creditorMemberId);
     if (debtor.role === creditor.role) throw new FiberError("MEMBER_NODE_UNBOUND", "Debtor and creditor are bound to the same node.", 409, { notSent: true });
     const peer = await this.pubkey(creditor.role);
-    const res = await rpc<any>(debtor.node, "list_channels", { pubkey: peer });
+    // Short timeout: this runs while the person waits for the Pay button to answer.
+    const res = await rpc<any>(debtor.node, "list_channels", { pubkey: peer }, 10_000);
     const ready = (res?.channels ?? []).filter((c: any) => isChannelReady(c.state));
     if (!ready.length) throw new FiberError("CHANNEL_NOT_READY", "No ready Fiber channel between these two nodes yet.", 409, { notSent: true });
     // local_balance excludes the channel reserve; subtract what is already offered in flight.
@@ -267,8 +298,8 @@ export class LiveFiberPort implements FiberPort {
     return { invoiceAddress: res.invoice_address as string, paymentHash: (nodeHash ?? paymentHash).toLowerCase() };
   }
 
-  async payInvoice(input: { debtorMemberId: string; invoiceAddress: string; amountMinor: string; asset: Asset }): Promise<FiberPayResult> {
-    const { node } = this.nodeFor(input.debtorMemberId);
+  async payInvoice(input: { debtorMemberId: string; invoiceAddress: string; amountMinor: string; asset: Asset; payerNode?: string | null }): Promise<FiberPayResult> {
+    const { node } = input.payerNode ? this.nodeByRef(input.payerNode) : this.nodeFor(input.debtorMemberId);
     // Checks before send_payment: a failure here means nothing was sent.
     let parsed: any;
     try {
@@ -294,7 +325,7 @@ export class LiveFiberPort implements FiberPort {
       try {
         return this.toResult(await rpc<any>(node, "get_payment", { payment_hash: hash }), hash);
       } catch (e2) {
-        const notFound = e2 instanceof FiberError && e2.code === "NODE_RPC_ERROR" && /session not found|not found/i.test(e2.message);
+        const notFound = isSessionNotFound(e2);
         // The node answered send_payment with an error AND has no session: it refused before sending.
         if (notFound && fe.code === "NODE_RPC_ERROR") {
           throw new FiberError("PAYMENT_REJECTED", fe.message, 402, { notSent: true, publicMessage: `The Fiber node refused the payment: ${sanitizeNodeText(fe.message.replace(/^send_payment:\s*/, ""))}. Nothing was sent.` });
@@ -306,16 +337,22 @@ export class LiveFiberPort implements FiberPort {
     return this.toResult(res, hash);
   }
 
-  async getPayment(input: { debtorMemberId: string; paymentHash: string }): Promise<FiberPayResult> {
-    const { node } = this.nodeFor(input.debtorMemberId);
+  async getPayment(input: { debtorMemberId: string; paymentHash: string; payerNode?: string | null }): Promise<FiberPayResult> {
+    // Always ask the node that sent the payment, never whatever the member is bound to now.
+    const ref = input.payerNode ? this.nodeByRef(input.payerNode) : null;
+    const node = ref ? ref.node : this.nodeFor(input.debtorMemberId).node;
     let res: any;
     try {
       res = await rpc<any>(node, "get_payment", { payment_hash: input.paymentHash });
     } catch (e) {
-      if (e instanceof FiberError && e.code === "NODE_RPC_ERROR" && /session not found|not found/i.test(e.message)) {
-        throw new FiberError("PAYMENT_NOT_FOUND", e.message, 404);
+      if (!isSessionNotFound(e)) throw e;
+      // "Not found" only means "never sent" if this is provably the node that was asked to send it.
+      if (!ref || !ref.pubkey) throw new FiberError("PAYMENT_UNVERIFIABLE", `${(e as Error).message} (payment has no recorded payer node)`, 409);
+      const info = await rpc<any>(ref.node, "node_info", undefined, 10_000);
+      if (info?.pubkey !== ref.pubkey) {
+        throw new FiberError("PAYER_NODE_CHANGED", `Payment was sent by ${ref.pubkey}, but the ${ref.role} node is now ${info?.pubkey}.`, 409);
       }
-      throw e;
+      throw new FiberError("PAYMENT_NOT_FOUND", (e as Error).message, 404);
     }
     return this.toResult(res, input.paymentHash);
   }
