@@ -110,7 +110,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   app.post("/api/trips", async (req, reply) => {
     const body = parse(CreateTripBody, req.body);
-    const asset: Asset = { kind: "ckb", displayDecimals: 8, network: body.asset.network };
+    const asset: Asset = { kind: "ckb", displayDecimals: 8, network: body.asset?.network ?? "testnet" };
     let joinCode = newJoinCode();
     while (store.tripByJoinCode(joinCode)) joinCode = newJoinCode();
     const trip: Trip = { id: ulid(), name: body.name, asset, joinCode, createdAt: now() };

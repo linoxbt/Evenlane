@@ -36,14 +36,14 @@ export class MockFiberPort implements FiberPort {
 
   async checkRoute(): Promise<void> {}
 
-  async createInvoice(input: { amountMinor: string }) {
+  async createInvoice(input: { creditorMemberId: string; amountMinor: string; memo: string; asset: Asset }) {
     const id = ulid();
     const paymentHash = `mock_${id}`;
     this.invoices.set(paymentHash, { amountMinor: input.amountMinor });
     return { invoiceAddress: `mockinv_${id}`, paymentHash };
   }
 
-  async payInvoice(input: { invoiceAddress: string; amountMinor: string }): Promise<FiberPayResult> {
+  async payInvoice(input: { debtorMemberId: string; invoiceAddress: string; amountMinor: string; asset: Asset }): Promise<FiberPayResult> {
     const paymentHash = input.invoiceAddress.replace(/^mockinv_/, "mock_");
     const inv = this.invoices.get(paymentHash);
     if (!inv) throw new FiberError("UNKNOWN_INVOICE", "Mock invoice not found.", 402);
@@ -53,7 +53,7 @@ export class MockFiberPort implements FiberPort {
     return r;
   }
 
-  async getPayment(input: { paymentHash: string }): Promise<FiberPayResult> {
+  async getPayment(input: { debtorMemberId: string; paymentHash: string }): Promise<FiberPayResult> {
     return this.payments.get(input.paymentHash) ?? { paymentHash: input.paymentHash, status: "failed", feeMinor: null, error: "UNKNOWN_PAYMENT" };
   }
 }
