@@ -36,7 +36,7 @@ COPY --from=build /app/apps/web/dist apps/web/dist
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY bin/fnn-v0.10.1-linux-x86_64.gz /tmp/fnn.gz
 RUN gunzip -c /tmp/fnn.gz > /usr/local/bin/fnn && rm /tmp/fnn.gz && chmod 0755 /usr/local/bin/fnn && fnn --version
-COPY scripts/node-bundle.mjs scripts/node-bundle.mjs
+COPY scripts/node-bundle.mjs scripts/fiber-transfer.mjs scripts/
 COPY deploy/nodes.bundle.enc deploy/nodes.bundle.enc
 COPY scripts/docker-entrypoint.sh /usr/local/bin/evenlane-entrypoint
 COPY scripts/supervise-live.sh /usr/local/bin/evenlane-supervise

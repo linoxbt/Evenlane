@@ -24,9 +24,12 @@ wait_rpc() {
   node -e '
     const url = process.argv[1]; const until = Date.now() + 180000;
     (async () => { for (;;) {
-      try { const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
+      const headers = { "content-type": "application/json" };
+      if (process.env.EVENLANE_RPC_BISCUIT) headers.authorization = "Bearer " + process.env.EVENLANE_RPC_BISCUIT;
+      try { const r = await fetch(url, { method: "POST", headers,
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "node_info", params: [] }) });
-        if (r.ok) { console.log("[supervise] rpc ready " + url); return; } } catch {}
+        const j = await r.json().catch(() => null);
+        if (r.ok && j && j.result) { console.log("[supervise] rpc ready " + url); return; } } catch {}
       if (Date.now() > until) { console.error("[supervise] rpc not ready " + url); process.exit(1); }
       await new Promise((ok) => setTimeout(ok, 1000)); } })();' "$1"
 }

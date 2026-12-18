@@ -42,3 +42,43 @@ Guests always pay from the payer node, so its side of the channel drains. Every 
 of capacity, the payee node pays an invoice made by the payer node, moving funds back toward
 half (at most 500 CKB per run). It logs `rebalance` with the balances. `EVENLANE_REBALANCE=0`
 turns it off.
+
+## Separate nodes service
+
+The two Fiber nodes can run in their own Railway service, so deploying the hub no longer restarts
+them. The same image runs both services; `EVENLANE_ROLE` picks the part.
+
+**Nodes service** (`EVENLANE_ROLE=nodes`, its own volume at `/data`):
+- runs both fnn nodes plus a small health endpoint on `PORT` (`/api/health`, 200 while both nodes
+  answer `node_info`);
+- serves the node RPCs on the private network (`[::]:8227`, `[::]:8237`). fnn refuses to listen on
+  all interfaces without RPC auth, so the entrypoint sets `biscuit_public_key` from
+  `EVENLANE_RPC_BISCUIT_PUBLIC_KEY` on every boot;
+- `EVENLANE_RPC_BISCUIT`: a token that only grants `read("node")`, for its own readiness and health
+  checks.
+
+**Hub service:** `EVENLANE_RUN_NODES` unset, `EVENLANE_PAYER_RPC_URL` and `EVENLANE_PAYEE_RPC_URL`
+pointing at `http://<nodes-service>.railway.internal:8227` and `:8237`, and
+`EVENLANE_PAYER_BISCUIT` / `EVENLANE_PAYEE_BISCUIT` holding a token with the rights the hub uses
+(`read("node")`, `read("channels")`, `read("invoices")`, `write("invoices")`, `read("payments")`,
+`write("payments")`). The private key that signs these tokens is never stored in the repo or on
+Railway; only the public key is.
+
+### Moving the live nodes (done once)
+
+Two copies of one node's channel state must never both run, so the state moves exactly once:
+
+1. Set `EVENLANE_PAYMENTS_FROZEN=1`, `EVENLANE_EXPORT_FIBER=1`, a long random
+   `EVENLANE_TRANSFER_TOKEN`, the new RPC URLs and the biscuits on the hub; unset
+   `EVENLANE_RUN_NODES`; redeploy. The hub boots without nodes and serves its stopped node state on
+   port 9090 (`scripts/fiber-transfer.mjs serve`), to one authenticated request only.
+2. Create the nodes service with `EVENLANE_ROLE=nodes`, the same `EVENLANE_TRANSFER_TOKEN`,
+   `EVENLANE_IMPORT_URL=http://<hub-service>.railway.internal:9090/fiber.tgz`, the biscuit public key
+   and the read-only token, and a volume at `/data`. On first boot it fetches the state, keeps the
+   archive on its volume, unpacks it and starts the nodes.
+3. Once the receiver has the whole archive, the hub renames its copy to
+   `/data/fiber.transferred-<time>` and stops serving, so it can never start those nodes again. A
+   transfer that breaks part-way leaves the hub's copy in place and the nodes service retries.
+4. Check the hub reaches both nodes, then set `EVENLANE_PAYMENTS_FROZEN=0`.
+
+The nodes service never unpacks the old bundle in `deploy/` unless `EVENLANE_ALLOW_BUNDLE_UNPACK=1`.
