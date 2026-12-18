@@ -920,13 +920,15 @@ function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
                   <Icon name={p.status === "succeeded" ? "check" : p.status === "pending" ? "clock" : "bolt"} size={16} />
                 </span>
                 <span className="pay-who">
-                  {o ? (
-                    <>
-                      <b>{nameOf(o.fromMemberId)}</b> {o.fromMemberId === me ? "paid" : "paid"} <b>{nameOf(o.toMemberId)}</b>
-                    </>
-                  ) : (
-                    "Payment"
-                  )}
+                  <span>
+                    {o ? (
+                      <>
+                        <b>{nameOf(o.fromMemberId)}</b> paid <b>{nameOf(o.toMemberId)}</b>
+                      </>
+                    ) : (
+                      "Payment"
+                    )}
+                  </span>
                   <span className={`status ${p.status}`}>{p.status === "succeeded" ? "Settled" : p.status === "pending" ? "Checking" : "Failed"}</span>
                 </span>
                 <span className={`num ${p.status === "succeeded" ? (toMe ? "pos" : "") : "muted"}`}>
