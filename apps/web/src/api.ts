@@ -65,7 +65,7 @@ export function forget(tripId: string) {
 
 type Joined = { trip: Trip; member: PublicMember; token: string };
 export type NetworkStats = { tabs: number; people: number; receipts: number; payments: number; settledMinor: string; recent: { paymentHash: string | null; amountMinor: string; feeMinor: string | null; at: string }[] };
-export type PaymentProof = { paymentHash: string; preimage: string | null; invoiceAddress: string | null; payeePubkey: string | null; amountMinor: string; feeMinor: string | null; settledAt: string | null; network: string; custody: "hub" | "member" };
+export type PaymentProof = { paymentHash: string; preimage: string | null; invoiceAddress: string | null; payeePubkey: string | null; amountMinor: string; feeMinor: string | null; settledAt: string | null; network: string; custody: "hub" | "member"; proofBy?: "payer" | "payee" | null };
 export type JoinPreview = { tripId: string; tripName: string; members: string[] };
 
 // Conditional loads: the hub answers 304 when the tab has not changed since the last load.
@@ -105,6 +105,17 @@ export const api = {
     call<{ payment: Payment }>("POST", `/trips/${tripId}/obligations/${obligationId}/pay`, { expectedAmountMinor }, getToken(tripId), { timeoutMs: 60_000 }),
   payment: (tripId: string, paymentId: string) =>
     call<{ payment: Payment }>("GET", `/payments/${paymentId}`, undefined, getToken(tripId)).then((r) => r.data.payment),
+  /** Connect (or, with null, disconnect) your own Fiber node. */
+  setNode: (tripId: string, fiberPubkey: string | null) =>
+    call<{ member: PublicMember }>("POST", `/trips/${tripId}/members/me/fiber-node`, { fiberPubkey }, getToken(tripId)).then((r) => r.data.member),
+  /** Post an invoice your own node created for a share you're owed. */
+  postInvoice: (tripId: string, obligationId: string, invoice: string) =>
+    call<{ payment: Payment }>("POST", `/trips/${tripId}/obligations/${obligationId}/invoice`, { invoice }, getToken(tripId)).then((r) => r.data.payment),
+  /** Hand in the payment secret of a node-to-node payment. */
+  submitProof: (tripId: string, paymentId: string, preimage: string) =>
+    call<{ payment: Payment }>("POST", `/trips/${tripId}/payments/${paymentId}/proof`, { preimage }, getToken(tripId)).then((r) => r.data.payment),
+  cancelInvoice: (tripId: string, paymentId: string) =>
+    call<{ payment: Payment }>("POST", `/trips/${tripId}/payments/${paymentId}/cancel`, {}, getToken(tripId)).then((r) => r.data.payment),
   async leave(tripId: string) {
     await call<{ ok: true }>("POST", `/trips/${tripId}/members/me/leave`, undefined, getToken(tripId));
     forget(tripId);

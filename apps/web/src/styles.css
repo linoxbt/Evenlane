@@ -538,3 +538,15 @@ input.mono { font-size: 15px; letter-spacing: 0.06em; }
 .proof-link { font-size: 13px; font-weight: 600; }
 .pay-hash-link { min-width: 0; flex: 1; overflow: hidden; }
 @media (max-width: 560px) { .proof-grid { grid-template-columns: 1fr; gap: 4px; } .proof-grid dd { margin-bottom: 10px; } }
+
+/* own Fiber node + node-to-node payments */
+.node-card p { margin: 4px 0 12px; }
+.hash-line.flush { margin-left: 0; }
+.node-form { display: grid; gap: 12px; }
+.row-actions { display: flex; gap: 8px; }
+.direct-step { display: grid; gap: 10px; margin-top: 16px; }
+.direct-step h3 { margin: 8px 0 0; font-size: 15px; }
+.direct-step form { display: grid; gap: 10px; }
+.code-block { display: flex; gap: 8px; align-items: flex-start; background: #f3f5ee; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.code-block code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; }
+.num.big { font-size: 28px; }

@@ -51,7 +51,7 @@ test("create, join, receipt, pay against the fake Fiber; second pay is ALREADY_P
   const pay = await call("POST", `/api/trips/${tripId}/obligations/${baoOb.id}/pay`, undefined, bao.token);
   assert.equal(pay.status, 200, JSON.stringify(pay.body));
   assert.match(pay.body.payment.paymentHash, /^0x[0-9a-f]{64}$/);
-  assert.match(pay.body.payment.invoiceAddress, /^fibt_/);
+  assert.match(pay.body.payment.invoiceAddress, /^fibt1/);
   assert.equal(pay.body.payment.status, "succeeded");
   assert.equal(pay.body.payment.mode, "live");
 

@@ -26,8 +26,8 @@ export class FakeFiberPort implements FiberPort {
     const preimage = "0x" + randomBytes(32).toString("hex");
     const paymentHash = "0x" + createHash("sha256").update(Buffer.from(preimage.slice(2), "hex")).digest("hex");
     this.invoices.set(paymentHash, { amountMinor, preimage, payeePubkey });
-    this.byInvoice.set(`fibt_${id}`, paymentHash);
-    return { invoiceAddress: `fibt_${id}`, paymentHash, payeePubkey, preimage };
+    this.byInvoice.set(`fibt1${id.toLowerCase()}`, paymentHash);
+    return { invoiceAddress: `fibt1${id.toLowerCase()}`, paymentHash, payeePubkey, preimage };
   }
 
   async parseInvoice(invoiceAddress: string): Promise<ParsedInvoice> {

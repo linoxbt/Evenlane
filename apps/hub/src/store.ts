@@ -136,7 +136,7 @@ export class Store {
         // A payment that really happened is always recorded as succeeded. It settles the obligation
         // only if it matches what is still owed; otherwise it is kept as an overpayment to resolve by hand.
         this.putPayment({
-          ...p, status: "succeeded", paymentHash: e.paymentHash, feeMinor: e.feeMinor, needsOperator: false, ...(e.at ? { settledAt: e.at } : {}), ...(e.preimage ? { preimage: e.preimage } : {}),
+          ...p, status: "succeeded", paymentHash: e.paymentHash, feeMinor: e.feeMinor, needsOperator: false, ...(e.at ? { settledAt: e.at } : {}), ...(e.preimage ? { preimage: e.preimage } : {}), ...(e.by ? { proofBy: e.by } : {}),
           error: fits ? null : "OVERPAID: this share was already settled when the payment completed; settle the difference by hand.",
         });
         if (fits) this.putObligation(settle(o, p.amountMinor));
@@ -209,11 +209,11 @@ export class Store {
   failedPaymentsSince(iso: string) {
     return this.many<Payment>("SELECT data FROM payments WHERE status = 'failed' AND json_extract(data, '$.createdAt') >= ? ORDER BY seq", iso);
   }
-  /** Total of payments started since `iso` that may have moved money (pending or settled), optionally for one trip. */
+  /** Total the hub's own nodes may have sent since `iso` (pending or settled), optionally for one trip. Direct payments are not the hub's money. */
   spentSince(iso: string, tripId?: string): bigint {
     const rows = (tripId
-      ? this.q("SELECT data FROM payments WHERE status IN ('pending','succeeded') AND trip_id = ? AND json_extract(data, '$.createdAt') >= ?").all(tripId, iso)
-      : this.q("SELECT data FROM payments WHERE status IN ('pending','succeeded') AND json_extract(data, '$.createdAt') >= ?").all(iso)) as { data: string }[];
+      ? this.q("SELECT data FROM payments WHERE status IN ('pending','succeeded') AND trip_id = ? AND json_extract(data, '$.createdAt') >= ? AND COALESCE(json_extract(data, '$.mode'), 'live') = 'live'").all(tripId, iso)
+      : this.q("SELECT data FROM payments WHERE status IN ('pending','succeeded') AND json_extract(data, '$.createdAt') >= ? AND COALESCE(json_extract(data, '$.mode'), 'live') = 'live'").all(iso)) as { data: string }[];
     return rows.reduce((a, r) => a + BigInt((JSON.parse(r.data) as Payment).amountMinor), 0n);
   }
   pendingPaymentsForTrip(tripId: string) { return this.many<Payment>("SELECT data FROM payments WHERE trip_id = ? AND status = 'pending' ORDER BY seq", tripId); }
@@ -233,6 +233,8 @@ export class Store {
     };
   }
 
+  /** Any payment (whatever its status) for this hash: an invoice must not be posted twice. */
+  paymentByHashAny(hash: string) { return this.one<Payment>("SELECT data FROM payments WHERE json_extract(data, '$.paymentHash') = ?", hash); }
   paymentByHash(hash: string) { return this.one<Payment>("SELECT data FROM payments WHERE json_extract(data, '$.paymentHash') = ? AND status = 'succeeded'", hash); }
 
   /** Id of the newest event for a trip. Every change to a trip is an event, so this versions the trip view. */

@@ -87,8 +87,17 @@ export type Payment = {
   status: PaymentStatus;
   feeMinor: Minor | null;
   error: string | null;
-  mode: "live";
+  /**
+   * "live": the hub's own Fiber nodes send it (custodial demo).
+   * "direct": the creditor's own node issued the invoice and the debtor pays it from their own node;
+   * the hub only checks the invoice and the payment secret, and never touches the money.
+   */
+  mode: "live" | "direct";
   createdAt: string;
+  /** Direct payments: when the creditor's invoice stops being payable. */
+  expiresAt?: string | null;
+  /** Direct payments: who handed in the payment secret. */
+  proofBy?: "payer" | "payee";
   /** Node that sends this payment ("<role>:<pubkey>"). Absent on older payments. */
   payerNode?: string | null;
   /** Payment secret learned by the payer's node; sha256(preimage) = paymentHash. Proof the payment completed. */
@@ -117,12 +126,12 @@ export type TripView = {
 export type LedgerEvent =
   | { type: "TripCreated"; trip: Trip }
   | { type: "MemberJoined"; member: Member }
-  | { type: "MemberPubkeySet"; memberId: string; fiberPubkey: string }
+  | { type: "MemberPubkeySet"; memberId: string; fiberPubkey: string | null }
   | { type: "ReceiptAdded"; receipt: Receipt }
   | { type: "ObligationsIssued"; receiptId: string; obligations: Obligation[] }
   | { type: "PaymentStarted"; payment: Payment }
   | { type: "PaymentInvoiced"; paymentId: string; invoiceAddress: string; paymentHash: string; payeePubkey?: string | null }
-  | { type: "PaymentSettled"; paymentId: string; paymentHash: string; feeMinor: Minor; at?: string; preimage?: string | null }
+  | { type: "PaymentSettled"; paymentId: string; paymentHash: string; feeMinor: Minor | null; at?: string; preimage?: string | null; by?: "payer" | "payee" }
   | { type: "PaymentFailed"; paymentId: string; error: string }
   | { type: "PaymentFlagged"; paymentId: string }
   | { type: "ObligationsOffset"; offsets: { obligationId: string; amountMinor: Minor }[] }
@@ -161,6 +170,13 @@ export const AddReceiptBody = z.object({
   /** Equal split only: who shares this receipt. Defaults to everyone in the trip. */
   participants: z.array(z.string().min(1).max(40)).min(1).max(MAX_MEMBERS).optional(),
 });
+
+/** Connect (or, with null, disconnect) the member's own Fiber node. */
+export const SetFiberNodeBody = z.object({ fiberPubkey: FiberPubkeySchema.nullable() });
+/** A Fiber invoice the creditor's own node created for one share. */
+export const DirectInvoiceBody = z.object({ invoice: z.string().trim().min(20).max(4000).regex(/^fib[a-z0-9]+$/i, "not a Fiber invoice") });
+/** The payment secret (preimage) of a direct payment. */
+export const PaymentProofBody = z.object({ preimage: z.string().trim().regex(/^0x[0-9a-fA-F]{64}$/, "preimage must be 0x and 64 hex chars") });
 
 /** The amount the person confirmed; the hub refuses to charge anything else. */
 export const PayBody = z.object({ expectedAmountMinor: MinorSchema }).partial();

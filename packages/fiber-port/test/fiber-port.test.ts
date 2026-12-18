@@ -8,7 +8,7 @@ test("fake adapter (test double): 0x hashes, immediate success, amount check", a
   const asset = { kind: "ckb", displayDecimals: 8, network: "testnet" } as const;
   const inv = await port.createInvoice({ creditorMemberId: "a", amountMinor: "5", memo: "x", asset });
   assert.match(inv.paymentHash, /^0x[0-9a-f]{64}$/);
-  assert.match(inv.invoiceAddress, /^fibt_[0-9A-Z]{26}$/);
+  assert.match(inv.invoiceAddress, /^fibt1[0-9a-z]{26}$/);
   await assert.rejects(port.payInvoice({ debtorMemberId: "b", invoiceAddress: inv.invoiceAddress, amountMinor: "6", asset }), { code: "AMOUNT_MISMATCH" });
   const r = await port.payInvoice({ debtorMemberId: "b", invoiceAddress: inv.invoiceAddress, amountMinor: "5", asset });
   assert.equal(r.status, "succeeded");
