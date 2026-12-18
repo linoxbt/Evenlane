@@ -1,50 +1,34 @@
-import { useEffect, useState } from "react";
+// Landing page: marketing only. The app itself starts at /app.
 import { Link } from "react-router-dom";
 import { formatMinor } from "@evenlane/ledger";
-import { api, savedTrips, type NetworkStats } from "../api.ts";
-import { Icon, tintOf } from "../ui.tsx";
+import { Icon } from "../ui.tsx";
+import { Comparison, CtaBand, FaqList, Features, HowSteps, LaunchButtons, PaymentFlow, SafetyGrid, SectionHead, StatsBand, UseCases, ago, shortHash, useNetworkStats } from "../marketing.tsx";
 
-// Landing page: marketing only. Creating and joining a tab live on their own pages.
 export default function Landing() {
-  const trips = savedTrips();
-  const [stats, setStats] = useState<NetworkStats | null>(null);
-  useEffect(() => {
-    let live = true;
-    const load = () => api.stats().then((s) => live && setStats(s)).catch(() => {});
-    load();
-    const t = setInterval(load, 15_000);
-    return () => { live = false; clearInterval(t); };
-  }, []);
+  const { stats } = useNetworkStats();
   const latest = stats?.recent[0];
-
   return (
-    <>
+    <div className="mk">
       <section className="landing">
-        <div className="landing-copy">
+        <div className="landing-copy reveal">
           <span className="pill-note">
-            <Icon name="bolt" size={14} /> Shares settle over Fiber Network · CKB testnet
+            <Icon name="bolt" size={14} /> Built on Fiber Network · live on CKB testnet
           </span>
           <h1>
             Share the trip. <em>Settle every share in seconds.</em>
           </h1>
           <p className="lede">
-            One person pays. Evenlane splits it to the last shannon, and each friend pays their share straight to whoever paid, over a Fiber payment channel. No pooled wallet, no IOUs.
+            One person pays. Evenlane splits it to the last shannon, cancels out debts that run both ways, and each friend pays their share straight back over a Fiber payment channel. No pooled wallet, no IOUs, no sign-up.
           </p>
-
-          <div className="cta-row">
-            <Link to="/new" className="btn primary big-cta">
-              Start a tab <Icon name="arrow" size={18} />
-            </Link>
-            <Link to="/join" className="btn ghost big-cta">
-              Join with a code
-            </Link>
-          </div>
-          <p className="no-login">No sign-up, no password. Your place in a tab is a private key kept on your phone.</p>
-
-          <div className="trust">
-            <span className="trust-ico"><Icon name="check" size={16} /></span>
-            Exact splits, no rounding drift. The payment hash is the receipt.
-          </div>
+          <LaunchButtons />
+          <p className="no-login">
+            Or <Link to="/join">join a tab with a code</Link>. No account, no password.
+          </p>
+          <ul className="hero-points">
+            <li><Icon name="check" size={16} /> Exact splits in shannons</li>
+            <li><Icon name="check" size={16} /> About 2 s per payment</li>
+            <li><Icon name="check" size={16} /> No routing fee on a direct channel</li>
+          </ul>
         </div>
 
         <div className="landing-art">
@@ -85,7 +69,7 @@ export default function Landing() {
                     <Icon name="check" size={14} />
                   </span>
                   <div>
-                    <b className="mono">{p.paymentHash ? `${p.paymentHash.slice(0, 8)}…${p.paymentHash.slice(-4)}` : "payment"}</b>
+                    <b className="mono">{shortHash(p.paymentHash)}</b>
                     <span>{ago(p.at)}{p.feeMinor === "0" ? " · no fee" : ""}</span>
                   </div>
                   <em className="pos">+{formatMinor(p.amountMinor)}</em>
@@ -96,62 +80,57 @@ export default function Landing() {
           {latest?.paymentHash && (
             <div className="float hash">
               <span>latest payment hash</span>
-              <code>{latest.paymentHash.slice(0, 6)}…{latest.paymentHash.slice(-4)}</code>
+              <code>{shortHash(latest.paymentHash, 6, 4)}</code>
               <i>testnet ✓</i>
             </div>
           )}
         </div>
       </section>
 
-      {trips.length > 0 && (
-        <section className="card">
-          <div className="card-head">
-            <h2>Your tabs</h2>
-          </div>
-          <ul className="rows">
-            {trips.map((t) => (
-              <li key={t.id}>
-                <Link to={`/t/${t.id}`} className="row-link">
-                  <span className={`row-ico ${tintOf(t.id)}`}>
-                    <Icon name="users" />
-                  </span>
-                  <span className="row-main">
-                    <b>{t.name}</b>
-                    <span>as {t.me}</span>
-                  </span>
-                  <Icon name="arrow" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <StatsBand />
 
-      <section className="how">
-        <div className="how-step">
-          <span className="how-ico butter"><Icon name="link" /></span>
-          <b>Start a tab</b>
-          <p>Name the trip and send the link to your group. Everyone joins from their own phone.</p>
-        </div>
-        <div className="how-step">
-          <span className="how-ico mint"><Icon name="receipt" /></span>
-          <b>Add what you paid</b>
-          <p>Split equally or by exact amounts. Debts that run both ways cancel out automatically.</p>
-        </div>
-        <div className="how-step">
-          <span className="how-ico sky"><Icon name="bolt" /></span>
-          <b>Settle over Fiber</b>
-          <p>Each person pays their share in one tap. The Fiber payment hash is shown to both of you.</p>
-        </div>
+      <section className="mk-section" id="how">
+        <SectionHead eyebrow="How it works" title={<>From receipt to settled, <em>in three taps.</em></>} lede="Evenlane keeps the tab. Fiber moves the money. Nobody has to chase anyone." />
+        <HowSteps limit={3} />
+        <p className="section-more"><Link to="/how-it-works">The full walkthrough <Icon name="arrow" size={16} /></Link></p>
       </section>
-    </>
-  );
-}
 
-function ago(iso: string) {
-  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return `${Math.floor(s / 86400)} d ago`;
+      <section className="mk-section">
+        <SectionHead eyebrow="Features" title="Everything a shared tab needs. Nothing it doesn't." />
+        <Features />
+      </section>
+
+      <section className="mk-section split-section">
+        <div>
+          <SectionHead eyebrow="Under the hood" title={<>Every share is a <em>real Fiber payment.</em></>} lede="When you tap Pay, the creditor's node issues an invoice for exactly your share. Evenlane checks it, your node pays it over a payment channel, and the result is confirmed on the node that paid." />
+          <p className="section-more"><Link to="/fiber">Why Fiber <Icon name="arrow" size={16} /></Link></p>
+        </div>
+        <PaymentFlow />
+      </section>
+
+      <section className="mk-section">
+        <SectionHead eyebrow="Why Fiber" title="Built for small payments between friends." lede="Payment channels make paying back 3.33 CKB as quick and cheap as it should be." />
+        <Comparison />
+      </section>
+
+      <section className="mk-section">
+        <SectionHead eyebrow="Made for" title="Any group that shares costs." />
+        <UseCases />
+      </section>
+
+      <section className="mk-section">
+        <SectionHead eyebrow="Safety" title={<>Money should be <em>boringly safe.</em></>} lede="Payment safety rules that hold up when connections drop." />
+        <SafetyGrid limit={3} />
+        <p className="section-more"><Link to="/security">How Evenlane keeps payments safe <Icon name="arrow" size={16} /></Link></p>
+      </section>
+
+      <section className="mk-section narrow">
+        <SectionHead eyebrow="FAQ" title="Questions, answered." center />
+        <FaqList limit={4} />
+        <p className="section-more center"><Link to="/faq">All questions <Icon name="arrow" size={16} /></Link></p>
+      </section>
+
+      <CtaBand />
+    </div>
+  );
 }

@@ -1,22 +1,58 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Link, Route, Routes } from "react-router-dom";
+import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "./api.ts";
 import { Icon, Notice, type Health } from "./ui.tsx";
 
 // Each page is its own module and its own bundle chunk, loaded only when visited.
 const Landing = lazy(() => import("./pages/Landing.tsx"));
+const AppHome = lazy(() => import("./pages/AppHome.tsx"));
 const NewTab = lazy(() => import("./pages/NewTab.tsx"));
 const JoinCode = lazy(() => import("./pages/JoinCode.tsx"));
 const JoinLink = lazy(() => import("./pages/JoinLink.tsx"));
 const TripPage = lazy(() => import("./pages/Trip.tsx"));
+const HowItWorks = lazy(() => import("./pages/HowItWorks.tsx"));
+const WhyFiber = lazy(() => import("./pages/WhyFiber.tsx"));
+const Security = lazy(() => import("./pages/Security.tsx"));
+const Network = lazy(() => import("./pages/Network.tsx"));
+const Faq = lazy(() => import("./pages/Faq.tsx"));
+
+/** Marketing pages use the wide layout; app pages stay phone-width. */
+const WIDE = new Set(["/", "/how-it-works", "/fiber", "/security", "/network", "/faq"]);
+
+const MENU: { to: string; label: string; icon: Parameters<typeof Icon>[0]["name"] }[] = [
+  { to: "/how-it-works", label: "How it works", icon: "layers" },
+  { to: "/fiber", label: "Why Fiber", icon: "bolt" },
+  { to: "/security", label: "Security", icon: "shield" },
+  { to: "/network", label: "Network", icon: "chart" },
+  { to: "/faq", label: "FAQ", icon: "question" },
+];
 
 export function App() {
   const [health, setHealth] = useState<Health | null>(null);
+  const [menu, setMenu] = useState(false);
+  const loc = useLocation();
+  const wide = WIDE.has(loc.pathname);
   useEffect(() => {
     api.health().then(setHealth).catch(() => setHealth(null));
   }, []);
+  // Every page starts at the top, and the menu closes on navigation.
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+    setMenu(false);
+  }, [loc.pathname]);
+  useEffect(() => {
+    if (!menu) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenu(false);
+    window.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+    };
+  }, [menu]);
+
   return (
-    <div className="shell">
+    <div className={`shell ${wide ? "wide" : ""}`}>
       <header className="topbar">
         <Link to="/" className="brand" aria-label="Evenlane home">
           <span className="brand-mark" aria-hidden>
@@ -24,25 +60,98 @@ export function App() {
           </span>
           Evenlane
         </Link>
+        <nav className="topnav" aria-label="Main">
+          {MENU.slice(0, 4).map((m) => (
+            <NavLink key={m.to} to={m.to}>{m.label}</NavLink>
+          ))}
+        </nav>
         <div className="topbar-right">
           <ModeBadge health={health} />
+          {loc.pathname.startsWith("/t/") || loc.pathname === "/app" ? null : (
+            <Link to="/app" className="btn primary launch">
+              Launch app
+            </Link>
+          )}
+          <button type="button" className="menu-btn" aria-label={menu ? "Close menu" : "Open menu"} aria-expanded={menu} aria-controls="site-menu" onClick={() => setMenu(!menu)}>
+            <Icon name={menu ? "close" : "menu"} size={22} />
+          </button>
         </div>
       </header>
-      <main>
+
+      <div className={`menu-backdrop ${menu ? "on" : ""}`} onClick={() => setMenu(false)} aria-hidden />
+      <aside id="site-menu" className={`menu-panel ${menu ? "on" : ""}`} aria-hidden={!menu} aria-label="Site menu">
+        <div className="menu-head">
+          <span className="eyebrow">Menu</span>
+          <button type="button" className="menu-close" aria-label="Close menu" tabIndex={menu ? 0 : -1} onClick={() => setMenu(false)}>
+            <Icon name="close" />
+          </button>
+        </div>
+        <div className="menu-group">
+          <p className="eyebrow">App</p>
+          <Link to="/app" className="menu-link strong" tabIndex={menu ? 0 : -1}><Icon name="split" /> Your tabs</Link>
+          <Link to="/new" className="menu-link" tabIndex={menu ? 0 : -1}><Icon name="plus" /> Start a tab</Link>
+          <Link to="/join" className="menu-link" tabIndex={menu ? 0 : -1}><Icon name="users" /> Join with a code</Link>
+        </div>
+        <div className="menu-group">
+          <p className="eyebrow">Learn</p>
+          <Link to="/" className="menu-link" tabIndex={menu ? 0 : -1}><Icon name="globe" /> Home</Link>
+          {MENU.map((m) => (
+            <Link key={m.to} to={m.to} className="menu-link" tabIndex={menu ? 0 : -1}><Icon name={m.icon} /> {m.label}</Link>
+          ))}
+        </div>
+        <Link to="/app" className="btn primary menu-cta" tabIndex={menu ? 0 : -1}>Launch app <Icon name="arrow" size={18} /></Link>
+      </aside>
+
+      <main key={loc.pathname} className="page-enter">
         <Suspense fallback={<p className="muted loading-page">Loading…</p>}>
-        <Routes>
-          <Route path="/" element={<Landing />} />
-          <Route path="/new" element={<NewTab />} />
-          <Route path="/join" element={<JoinCode />} />
-          <Route path="/j/:code" element={<JoinLink />} />
-          <Route path="/t/:tripId" element={<TripPage health={health} />} />
-          <Route path="*" element={<Notice title="Nothing here">That page doesn't exist. <Link to="/">Start or join a tab</Link>.</Notice>} />
-        </Routes>
+          <Routes>
+            <Route path="/" element={<Landing />} />
+            <Route path="/app" element={<AppHome />} />
+            <Route path="/new" element={<NewTab />} />
+            <Route path="/join" element={<JoinCode />} />
+            <Route path="/j/:code" element={<JoinLink />} />
+            <Route path="/t/:tripId" element={<TripPage health={health} />} />
+            <Route path="/how-it-works" element={<HowItWorks />} />
+            <Route path="/fiber" element={<WhyFiber />} />
+            <Route path="/security" element={<Security />} />
+            <Route path="/network" element={<Network />} />
+            <Route path="/faq" element={<Faq />} />
+            <Route path="*" element={<Notice title="Nothing here">That page doesn't exist. <Link to="/app">Open the app</Link>.</Notice>} />
+          </Routes>
         </Suspense>
       </main>
-      <footer className="foot">
-        Every share settles as a real Fiber payment over a CKB testnet channel. In this hosted version the tab's organizer is paid on one Evenlane Fiber node and guests pay from the other; the server drives both nodes, so guests pay the organizer, not each other. Testnet CKB only, so no real money.
-      </footer>
+
+      {wide ? (
+        <footer className="site-foot">
+          <div className="foot-brand">
+            <Link to="/" className="brand"><span className="brand-mark" aria-hidden><Icon name="split" /></span>Evenlane</Link>
+            <p>Share the trip. Settle every share in seconds, over Fiber Network.</p>
+          </div>
+          <div className="foot-cols">
+            <div>
+              <b>App</b>
+              <Link to="/app">Launch app</Link>
+              <Link to="/new">Start a tab</Link>
+              <Link to="/join">Join with a code</Link>
+            </div>
+            <div>
+              <b>Learn</b>
+              {MENU.map((m) => <Link key={m.to} to={m.to}>{m.label}</Link>)}
+            </div>
+            <div>
+              <b>Project</b>
+              <a href="https://github.com/linoxbt/Evenlane" target="_blank" rel="noreferrer">Source code</a>
+              <a href="https://github.com/nervosnetwork/fiber" target="_blank" rel="noreferrer">Fiber Network</a>
+              <a href="https://www.nervos.org" target="_blank" rel="noreferrer">Nervos CKB</a>
+            </div>
+          </div>
+          <p className="foot-note">Runs on CKB testnet: real Fiber payments, no real money. The server drives two Evenlane Fiber nodes on your behalf; guests pay the organizer.</p>
+        </footer>
+      ) : (
+        <footer className="foot">
+          Every share settles as a real Fiber payment over a CKB testnet channel. Guests pay the organizer; testnet CKB only, so no real money.
+        </footer>
+      )}
     </div>
   );
 }
@@ -52,7 +161,7 @@ function ModeBadge({ health }: { health: Health | null }) {
   return (
     <span className="mode live" title="Payments go over real Fiber channels on CKB testnet">
       <span className="dot" />
-      LIVE · testnet
+      <span className="mode-text">LIVE · testnet</span>
     </span>
   );
 }
