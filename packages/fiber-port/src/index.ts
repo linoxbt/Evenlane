@@ -122,7 +122,7 @@ export type LiveConfig = {
 
 export function parseMemberNodeMap(s: string | undefined): Map<string, "payer" | "payee"> {
   const out = new Map<string, "payer" | "payee">();
-  for (const part of (s ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
+  for (const part of (s ?? "").split(/[,\n]/).map((x) => x.trim()).filter(Boolean)) {
     const [id, role] = part.split(":");
     if (id && (role === "payer" || role === "payee")) out.set(id, role);
   }
