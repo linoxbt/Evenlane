@@ -19,8 +19,8 @@ Groups who settle up with each other again and again: flatmates, friends on a tr
 
 ## Hosted product interface
 
-- URL: https://evenlane-production.up.railway.app (mock mode, labelled MOCK; health at /api/health links the live testnet payment hash)
-- Mode: **mock**, labelled in the UI with a MOCK badge, plus a footer link to the live testnet proof hash. The hosted app runs the same code. Live mode needs two Fiber nodes next to the hub, and there is no shared public Fiber service for this hackathon, so the live run is shown in the video and documented in [docs/demo-notes.md](docs/demo-notes.md).
+- URL: https://evenlane-production.up.railway.app (**live mode**: real Fiber payments on CKB testnet, badge `LIVE · testnet`)
+- Mode: **live**. The container runs the two demo fnn v0.10.1 nodes (payer and payee, with their open 2000 CKB testnet channel) next to the hub. Each tab's organizer is paid on the payee node and every guest pays from the payer node, so any visitor can start a tab, invite friends and settle a share as a real Fiber payment. First hosted payment: `0xebee1f9ec93501470917bed77236fc4cdbb6482221bb7e5522be19d3eebc0ab5` (1 CKB, `succeeded` in 2.1 s). The node keys and channel state ship as an AES-256-GCM encrypted bundle (`deploy/nodes.bundle.enc`); the key is only in the Railway variables.
 
 ## Video demonstration
 
@@ -63,9 +63,9 @@ Fully working:
 - **Live Fiber payments on CKB testnet.** Two fnn v0.10.1 nodes, a 2000 CKB channel (funding tx `0x0615a108…8925`), and four real payments, all `Success` on the payer node: three of 333333333 shannons (`0xb0681bab…df81`, `0x3129f676…31c6`, `0xe8299a3c…b9a1`) and one of 183333333 shannons after an automatic offset (`0xe91eac45…a912`, the one in the video). Details: [docs/demo-notes.md](docs/demo-notes.md).
 
 Simulated or simplified, stated plainly:
-- **The hosted URL runs in mock mode.** Its payments are simulated and labelled MOCK.
-- **Both Fiber nodes run on the demo machine, and the hub holds RPC access to both.** In the demo the hub can tell the payer's node to pay. That is a demo topology, not the product: in production each member's own node or wallet signs and the hub only asks.
-- **The operator binds members to nodes** (the `EVENLANE_MEMBER_NODE_MAP` setting). In the live demo only Ada and Bao are bound. Cho's share stays open and paying it returns `MEMBER_NODE_UNBOUND`. A member can save their own Fiber pubkey, but it is stored only and does not route payments yet.
+- **The hosted URL runs two shared demo nodes.** Guests all pay from one node and organizers are all paid on the other, so a guest can't pay another guest there yet (that returns `SAME_NODE`, nothing is sent). Each payment is capped at 20 CKB. Mock mode is still available (`FIBER_MODE=mock`) for running without nodes.
+- **Both Fiber nodes run in the same container as the hub, and the hub holds RPC access to both.** In the demo the hub can tell the payer's node to pay. That is a demo topology, not the product: in production each member's own node or wallet signs and the hub only asks.
+- **Members are bound to nodes automatically on the hosted demo** (`EVENLANE_AUTO_BIND=organizer`), or by the operator (`EVENLANE_MEMBER_NODE_MAP`). A member can save their own Fiber pubkey, but it is stored only and does not route payments yet.
 - No accounts: a member's access is a token stored on their device. Losing it means joining again.
 - One trip uses one asset (testnet CKB). After offsets, each remaining share is paid on its own, not as a single net payment per person.
 - One hub process with one SQLite file. Fine for a demo; a larger deployment would need a shared database.

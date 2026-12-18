@@ -6,7 +6,7 @@ Evenlane is a group tab. One person pays the merchant and adds the receipt. Even
 
 Built for *Show Me the Use Case: Fiber Network Product Hackathon* (CKB testnet).
 
-- Hosted demo (mock mode): https://evenlane-production.up.railway.app
+- Hosted demo (**live** Fiber testnet payments, no login): https://evenlane-production.up.railway.app
 - Product rationale: [docs/pmf.md](docs/pmf.md)
 - Submission write-up: [SUBMISSION.md](SUBMISSION.md)
 - Build contract: [docs/SPEC.md](docs/SPEC.md)
@@ -26,6 +26,20 @@ Built for *Show Me the Use Case: Fiber Network Product Hackathon* (CKB testnet).
 2. **Hub** (`apps/hub`): HTTP API over an append-only event log. Every write is one SQLite transaction that appends events and updates the projection; a test rebuilds the projection from events and checks it matches. Recording the node's answer about a payment twice changes nothing, and the database allows only one pending payment per share.
 3. **FiberPort** (`packages/fiber-port`): the only Fiber boundary. `FIBER_MODE=mock` simulates payments (hashes prefixed `mock_`); `FIBER_MODE=live` drives two fnn v0.10.1 nodes over JSON-RPC. Pay = `new_invoice` on the creditor's node → `parse_invoice` amount check on the debtor's node → `send_payment` → poll `get_payment` until `Success`. If the outcome is unclear (a timeout, a dropped connection) the payment stays pending and is checked again, always on the node that sent it. It is only marked failed when that same node confirms nothing was sent, so a retry can never pay twice. "Never sent" is re-checked for a day afterwards, and a late success is still recorded. Pay also carries the amount the person confirmed, and the hub refuses to charge a different one.
 4. **Web** (`apps/web`): one-column, phone-first UI. Create a tab, share the `/j/<code>` link, add receipts (split equally among chosen people, or exact amounts), see the netted summary, tap Pay, watch the invoice → hash → settled. Members with nothing open can leave a tab.
+
+## Pages
+
+Each page is its own module (`apps/web/src/pages/`) and its own bundle chunk, loaded only when visited.
+
+| Path | Page |
+|---|---|
+| `/` | Landing page (marketing only) |
+| `/new` | Start a tab |
+| `/join` | Join with a code |
+| `/j/:code` | Join from an invite link |
+| `/t/:tripId` | The tab: balances, receipts, shares, pay, payments |
+
+No login: you join a tab through its link or code, and your device keeps a private token for that tab (the hub stores only its SHA-256).
 
 ## Run it (mock mode, no node needed)
 
@@ -88,6 +102,8 @@ All settings are environment variables; see [.env.example](.env.example).
 | `RATE_LIMIT_PER_MIN` | `300` | requests per minute per IP; creating, joining and paying get a tenth of that |
 | `EVENLANE_MAX_PAYMENT_MINOR` | `100000000000` (1000 CKB) | largest single payment the hub will send |
 | `EVENLANE_LIVE_PROOF_HASH` | none | shown in mock mode as a link to the live proof |
+| `EVENLANE_AUTO_BIND` | none | `organizer`: each tab's organizer is paid on the payee node and every guest pays from the payer node (hosted demo) |
+| `EVENLANE_RUN_NODES` | none | `1`: the container also runs the two demo fnn nodes, unpacked once from `deploy/nodes.bundle.enc` with `EVENLANE_NODES_BUNDLE_KEY` |
 | `EVENLANE_PAYER_RPC_URL`, `EVENLANE_PAYEE_RPC_URL` | none | live: the two nodes' RPC URLs (server only, never sent to the browser) |
 | `EVENLANE_PAYER_BISCUIT`, `EVENLANE_PAYEE_BISCUIT` | none | live: RPC auth tokens, if the nodes require them |
 | `EVENLANE_MEMBER_NODE_MAP`, `EVENLANE_MEMBER_NODE_MAP_FILE` | none | live: which member uses which node (`memberId:payer,memberId:payee`) |
@@ -108,7 +124,7 @@ DATABASE_PATH=./data/evenlane.sqlite npx tsx scripts/resolve-payment.ts <payment
 
 ## Deploy
 
-`Dockerfile` builds the web app in one stage and runs the hub in a second stage with production dependencies only. The container starts as root just long enough to give the database volume to the `node` user, then drops privileges; it refuses to run the hub as root if it cannot. `railway.json` uses that Dockerfile and checks `/api/health`. The hub shuts down cleanly on `SIGTERM`: it stops taking requests, lets payments in progress record their result (up to 10 s), then closes the database.
+`Dockerfile` builds the web app in one stage and runs the hub in a second stage with production dependencies only. The container starts as root just long enough to give the database volume to the `node` user, then drops privileges; it refuses to run the hub as root if it cannot. `railway.json` uses that Dockerfile and checks `/api/health`. With `EVENLANE_RUN_NODES=1` the image also runs both fnn v0.10.1 nodes under a small supervisor (`scripts/supervise-live.sh`): if a node or the hub exits, the container exits and Railway restarts it. The hub shuts down cleanly on `SIGTERM`: it stops taking requests, lets payments in progress record their result (up to 10 s), then closes the database.
 
 ## Layout
 
@@ -124,7 +140,7 @@ docs/                  SPEC, pmf, demo notes
 
 ## What is real and what is simulated
 
-See [SUBMISSION.md](SUBMISSION.md#what-is-fully-working-and-what-is-mocked). In short: the money rules, API, UI and the live Fiber payment path are real and tested on testnet. The demo runs both Fiber nodes on one machine, with the hub holding both nodes' RPC access and the operator binding members to nodes, and the public deployment runs in mock mode.
+See [SUBMISSION.md](SUBMISSION.md#what-is-fully-working-and-what-is-mocked). In short: the money rules, API, UI and the live Fiber payment path are real and tested on testnet. The demo runs both Fiber nodes on one machine, with the hub holding both nodes' RPC access and the operator binding members to nodes, and the public deployment runs those two nodes inside its container, so its payments are real testnet Fiber payments.
 
 ## License
 
