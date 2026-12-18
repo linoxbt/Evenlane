@@ -1,0 +1,7 @@
+node_modules
+apps/web/dist
+data
+nodes
+.git
+docs/*.mp4
+docs/*.pdf
