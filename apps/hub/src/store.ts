@@ -136,7 +136,7 @@ export class Store {
         // A payment that really happened is always recorded as succeeded. It settles the obligation
         // only if it matches what is still owed; otherwise it is kept as an overpayment to resolve by hand.
         this.putPayment({
-          ...p, status: "succeeded", paymentHash: e.paymentHash, feeMinor: e.feeMinor,
+          ...p, status: "succeeded", paymentHash: e.paymentHash, feeMinor: e.feeMinor, needsOperator: false,
           error: fits ? null : "OVERPAID: this share was already settled when the payment completed; settle the difference by hand.",
         });
         if (fits) this.putObligation(settle(o, p.amountMinor));
@@ -144,7 +144,12 @@ export class Store {
       }
       case "PaymentFailed": {
         const p = this.mustPayment(e.paymentId);
-        if (p.status === "pending") this.putPayment({ ...p, status: "failed", error: e.error });
+        if (p.status === "pending") this.putPayment({ ...p, status: "failed", error: e.error, needsOperator: false });
+        return;
+      }
+      case "PaymentFlagged": {
+        const p = this.mustPayment(e.paymentId);
+        if (p.status === "pending") this.putPayment({ ...p, needsOperator: true });
         return;
       }
     }
@@ -201,6 +206,9 @@ export class Store {
   payment(id: string) { return this.one<Payment>("SELECT data FROM payments WHERE id = ?", id); }
   paymentsForObligation(id: string) { return this.many<Payment>("SELECT data FROM payments WHERE obligation_id = ? ORDER BY seq", id); }
   pendingPayments() { return this.many<Payment>("SELECT data FROM payments WHERE status = 'pending' ORDER BY seq"); }
+  failedPaymentsSince(iso: string) {
+    return this.many<Payment>("SELECT data FROM payments WHERE status = 'failed' AND json_extract(data, '$.createdAt') >= ? ORDER BY seq", iso);
+  }
   pendingPaymentsForTrip(tripId: string) { return this.many<Payment>("SELECT data FROM payments WHERE trip_id = ? AND status = 'pending' ORDER BY seq", tripId); }
 
   /** Id of the newest event for a trip. Every change to a trip is an event, so this versions the trip view. */

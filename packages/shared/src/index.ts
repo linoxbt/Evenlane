@@ -89,9 +89,14 @@ export type Payment = {
   error: string | null;
   mode: "mock" | "live";
   createdAt: string;
+  /** Node that sends this payment ("<role>:<pubkey>" live, "mock"). Absent on older payments. */
+  payerNode?: string | null;
+  /** Set when the hub could not resolve the payment on its own for a long time. */
+  needsOperator?: boolean;
 };
 
-export type NetEdgeView = { debtorId: string; creditorId: string; amountMinor: Minor; obligationIds: string[] };
+/** `paying`: one share with a payment in flight, shown on its own because it cannot be netted until it resolves. */
+export type NetEdgeView = { debtorId: string; creditorId: string; amountMinor: Minor; obligationIds: string[]; paying?: boolean };
 
 export type TripView = {
   trip: Trip;
@@ -113,6 +118,7 @@ export type LedgerEvent =
   | { type: "PaymentInvoiced"; paymentId: string; invoiceAddress: string; paymentHash: string }
   | { type: "PaymentSettled"; paymentId: string; paymentHash: string; feeMinor: Minor }
   | { type: "PaymentFailed"; paymentId: string; error: string }
+  | { type: "PaymentFlagged"; paymentId: string }
   | { type: "ObligationsOffset"; offsets: { obligationId: string; amountMinor: Minor }[] }
   | { type: "MemberLeft"; memberId: string; at: string };
 
@@ -151,5 +157,7 @@ export const AddReceiptBody = z.object({
 });
 
 export const SetPubkeyBody = z.object({ fiberPubkey: FiberPubkeySchema });
+/** The amount the person confirmed; the hub refuses to charge anything else. */
+export const PayBody = z.object({ expectedAmountMinor: MinorSchema }).partial();
 
 export type ApiError = { error: string; message: string };

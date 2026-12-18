@@ -39,7 +39,7 @@ Groups who settle up with each other again and again: flatmates, friends on a tr
 - The payer's own share is never an obligation.
 - **Automatic offsets:** when Ada owes Bao and Bao owes Ada, the smaller amount cancels against the larger as soon as the second receipt is added, so the Pay button charges exactly what the netted summary shows. Shares with a payment in progress are left alone.
 
-**Ledger storage** (`apps/hub`): an append-only event log (`TripCreated`, `MemberJoined`, `ReceiptAdded`, `ObligationsIssued`, `PaymentStarted`, `PaymentInvoiced`, `PaymentSettled`, `PaymentFailed`, …). Every write is one SQLite transaction that appends the events and updates the projection tables. A test wipes the projection, replays the log, and checks the result matches. Applying the same event twice changes nothing, and a database rule allows only one pending payment per share. A background sweeper finishes payments left pending after a crash or a dropped connection.
+**Ledger storage** (`apps/hub`): an append-only event log (`TripCreated`, `MemberJoined`, `ReceiptAdded`, `ObligationsIssued`, `PaymentStarted`, `PaymentInvoiced`, `PaymentSettled`, `PaymentFailed`, …). Every write is one SQLite transaction that appends the events and updates the projection tables. A test wipes the projection, replays the log, and checks the result matches. Recording the node's answer about a payment twice changes nothing, and a database rule allows only one pending payment per share. A background sweeper finishes payments left pending after a crash or a dropped connection.
 
 **Fiber** (`packages/fiber-port`, the only module that talks to a node):
 1. Pay checks for a `ChannelReady` channel between the two members' nodes (`list_channels`).
@@ -48,13 +48,13 @@ Groups who settle up with each other again and again: flatmates, friends on a tr
 4. The debtor's node pays: `send_payment` with `max_fee_amount` 1 CKB and a 120 s timeout. The hub refuses any single payment above a configurable cap (default 1000 CKB).
 5. The hub polls `get_payment` until `Success`, then records `PaymentSettled` and marks the obligation paid.
 
-**Safe retries.** If `send_payment` times out or the connection drops, the hub does not know whether money moved, so the payment stays *pending* and the hub keeps asking `get_payment`. A payment is only marked failed when the node itself confirms nothing was sent. A second tap on Pay while one is pending is refused, so a share cannot be paid twice. The payment hash, which equals sha256(preimage), is shown to both people as the receipt.
+**Safe retries.** If `send_payment` times out or the connection drops, the hub does not know whether money moved, so the payment stays *pending* and the hub keeps asking `get_payment`. A payment is always checked on the node that sent it (recorded with the payment), and is only marked failed when that same node confirms nothing was sent. That conclusion is re-checked for a day, and a late success is still recorded. A second tap on Pay while one is pending is refused, Pay charges only the amount the person confirmed, and a payment unresolved for 30 minutes is flagged for the operator (`scripts/resolve-payment.ts`) instead of being guessed. The payment hash, which equals sha256(preimage), is shown to both people as the receipt.
 
 Mock mode implements the same interface with `mock_`-prefixed hashes, so the product works and is testable without a node.
 
 **Tests:** `npm test` runs 42 tests with no network access: the money rules and offsets, the live Fiber adapter against a stubbed node (invoice fields, timeouts, rejected payments, error text never leaking node URLs), HTTP flows, replay, concurrent and retried payments, the sweeper, rate limits and security headers.
 
-**Hardening:** security headers and a strict Content Security Policy, per-IP rate limits (tighter on create, join and pay), input caps (u128 amounts, 50 members, 500 receipts per tab), unprivileged container user, clean shutdown on `SIGTERM`.
+**Hardening:** security headers and a strict Content Security Policy, per-IP rate limits (tighter on create, join and pay; only private-network proxies are trusted for the client address), input caps (u128 amounts, 50 members, 500 receipts per tab), unprivileged container user, clean shutdown on `SIGTERM`.
 
 ## What is fully working and what is mocked
 

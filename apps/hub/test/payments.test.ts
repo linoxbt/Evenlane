@@ -271,3 +271,101 @@ test("audit: a crash before the invoice is abandoned after 5 minutes, not before
   assert.equal(await engine.sweep(), 1);
   assert.match(store.payment(r.body.payment.id)!.error!, /^ABANDONED/);
 });
+
+test("review H1: a payment inferred as never sent is re-checked, and a late success is recorded (as an overpayment if re-paid)", async () => {
+  const f = fakeNode({ payerNodeFor: async () => "payer:02aa" });
+  const seen: (string | null | undefined)[] = [];
+  let mode: "notfound" | "success" = "notfound";
+  f.port.getPayment = async (i) => {
+    seen.push(i.payerNode);
+    if (mode === "notfound") throw new FiberError("PAYMENT_NOT_FOUND", "Payment session not found", 404);
+    return { paymentHash: i.paymentHash, status: "succeeded", feeMinor: "0", error: null };
+  };
+  f.port.payInvoice = async () => {
+    f.state.sends++;
+    throw new FiberError("NODE_UNREACHABLE", "x", 502);
+  };
+  const store = new Store(":memory:");
+  const app = buildApp({ store, port: f.port, pollMs: 5, pollTimeoutMs: 10, notFoundAfterMs: 0, recheckEveryMs: 0 });
+  const call = async (m: string, url: string, body?: unknown, tok?: string) => {
+    const res = await app.inject({ method: m as any, url, payload: body as any, headers: tok ? { authorization: `Bearer ${tok}` } : {} });
+    return { status: res.statusCode, body: res.json() as any };
+  };
+  const t = await tab(call as any);
+  const first = await call("POST", t.payUrl, undefined, t.bao.token);
+  await app.payments.drain(1000);
+  await app.payments.sweep();
+  assert.match(store.payment(first.body.payment.id)!.error!, /^NOT_SENT/);
+  assert.equal(store.payment(first.body.payment.id)!.payerNode, "payer:02aa");
+  assert.ok(seen.every((x) => x === "payer:02aa"), "always asks the recorded node");
+  // Bao pays again (succeeds), then the first payment turns out to have gone through after all.
+  f.port.payInvoice = async (i) => ({ paymentHash: H(i.invoiceAddress.slice(4)), status: "succeeded", feeMinor: "0", error: null });
+  const second = await call("POST", t.payUrl, undefined, t.bao.token);
+  assert.equal(second.body.payment.status, "succeeded");
+  mode = "success";
+  await app.payments.sweep();
+  const late = store.payment(first.body.payment.id)!;
+  assert.equal(late.status, "succeeded");
+  assert.match(late.error!, /^OVERPAID/, "the double payment is visible, not silently dropped");
+  assert.equal(store.obligation(t.ob.id)!.settledMinor, t.ob.amountMinor, "the share is settled once");
+  const before = store.snapshot();
+  store.rebuildProjection();
+  assert.deepEqual(store.snapshot(), before);
+});
+
+test("review M2: a payment that cannot be checked for too long is flagged for the operator, stays locked, and can be resolved", async () => {
+  const f = fakeNode();
+  f.port.payInvoice = async () => {
+    throw new FiberError("NODE_UNREACHABLE", "x", 502);
+  };
+  f.port.getPayment = async () => {
+    throw new FiberError("NODE_UNREACHABLE", "down", 502);
+  };
+  const store = new Store(":memory:");
+  const app = buildApp({ store, port: f.port, pollMs: 5, pollTimeoutMs: 10, stuckAfterMs: 0 });
+  const call = async (m: string, url: string, body?: unknown, tok?: string) => {
+    const res = await app.inject({ method: m as any, url, payload: body as any, headers: tok ? { authorization: `Bearer ${tok}` } : {} });
+    return { status: res.statusCode, body: res.json() as any };
+  };
+  const t = await tab(call as any);
+  const r = await call("POST", t.payUrl, undefined, t.bao.token);
+  await app.payments.drain(1000);
+  await app.payments.sweep();
+  const p = store.payment(r.body.payment.id)!;
+  assert.equal(p.status, "pending");
+  assert.equal(p.needsOperator, true);
+  assert.equal((await call("POST", t.payUrl, undefined, t.bao.token)).status, 409, "still locked: money may have moved");
+  // Operator resolution (what scripts/resolve-payment.ts does): recorded as an event, flag cleared.
+  store.append(t.tripId, [{ type: "PaymentFailed", paymentId: p.id, error: "OPERATOR: node says Failed" }]);
+  assert.equal(store.payment(p.id)!.needsOperator, false);
+  const before = store.snapshot();
+  store.rebuildProjection();
+  assert.deepEqual(store.snapshot(), before);
+});
+
+test("review L3/L4: a share being paid is listed on its own; Pay charges only the confirmed amount", async () => {
+  const f = fakeNode();
+  const { call, store } = setup(f.port, { pollTimeoutMs: 10 });
+  const t = await tab(call, "1000"); // Bao owes Ada 500
+  assert.equal((await call("POST", t.payUrl, { expectedAmountMinor: "499" }, t.bao.token)).body.error, "AMOUNT_CHANGED");
+  assert.equal(store.paymentsForObligation(t.ob.id).length, 0, "nothing created");
+  const r = await call("POST", t.payUrl, { expectedAmountMinor: "500" }, t.bao.token);
+  assert.equal(r.status, 202);
+  // Ada now owes Bao 200 while Bao's 500 is in flight: no offset, two separate lines.
+  await call("POST", `/api/trips/${t.tripId}/receipts`, { totalMinor: "400", memo: "taxi", splitMode: "equal" }, t.bao.token);
+  const v = await call("GET", `/api/trips/${t.tripId}`, undefined, t.ada.token);
+  const lines = v.body.nets.map((n: any) => `${n.debtorId === t.bao.member.id ? "bao" : "ada"}>${n.amountMinor}${n.paying ? " paying" : ""}`).sort();
+  assert.deepEqual(lines, ["ada>200", "bao>500 paying"]);
+});
+
+test("review M1: a forged X-Forwarded-For does not get around the rate limit", async () => {
+  const { call } = setup(new MockFiberPort(), { rateLimitPerMin: 50, trustProxy: 1 });
+  let ok = 0, limited = 0;
+  for (let i = 0; i < 12; i++) {
+    const r = await call("POST", "/api/trips", { name: "T", displayName: "A" }, undefined, { "x-forwarded-for": `6.6.6.${i}, 203.0.113.9` });
+    if (r.status === 201) ok++;
+    if (r.status === 429) limited++;
+  }
+  assert.equal(ok, 5, "strict routes allow max(5, 50/10) per real client");
+  assert.equal(limited, 7);
+});

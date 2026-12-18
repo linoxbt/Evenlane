@@ -8,6 +8,10 @@
 //    get_payment, so a retry can never pay twice.
 // 3. Writing the node's answer is idempotent: a payment that is no longer pending is left as is.
 // 4. The sweeper never touches a payment this process is still driving.
+// 5. A payment is always checked on the node that sent it (payment.payerNode), never on whatever
+//    node the member is bound to now. "Not found" counts only if that same node says so.
+// 6. "Never sent" (NOT_SENT) is an inference, so those payments are re-checked for a day. If the
+//    node later reports success, the success is recorded (as an overpayment if the share was paid again).
 import { ulid } from "ulid";
 import type { LedgerEvent, Member, Payment, Trip } from "@evenlane/shared";
 import { computeOffsets, remaining } from "@evenlane/ledger";
@@ -29,6 +33,11 @@ export type PaymentOptions = {
   abandonAfterMs?: number;
   /** A hashed payment the payer node has never heard of, this long after it started, was never sent. */
   notFoundAfterMs?: number;
+  /** A payment still unresolved this long after it started is flagged for the operator. */
+  stuckAfterMs?: number;
+  /** How long, and how often, a payment inferred as never sent is re-checked. */
+  recheckForMs?: number;
+  recheckEveryMs?: number;
 };
 
 export type Failure = { code: string; status: number; message: string };
@@ -43,12 +52,19 @@ export class PaymentEngine {
   private pollTimeoutMs: number;
   private abandonAfterMs: number;
   private notFoundAfterMs: number;
+  private stuckAfterMs: number;
+  private recheckForMs: number;
+  private recheckEveryMs: number;
+  private lastRecheck = new Map<string, number>();
 
   constructor(private store: Store, private port: FiberPort, private log: Log, opts: PaymentOptions = {}) {
     this.pollMs = opts.pollMs ?? 2000;
     this.pollTimeoutMs = opts.pollTimeoutMs ?? 90_000;
     this.abandonAfterMs = opts.abandonAfterMs ?? 5 * 60_000;
     this.notFoundAfterMs = opts.notFoundAfterMs ?? 10 * 60_000;
+    this.stuckAfterMs = opts.stuckAfterMs ?? 30 * 60_000;
+    this.recheckForMs = opts.recheckForMs ?? 24 * 60 * 60_000;
+    this.recheckEveryMs = opts.recheckEveryMs ?? 5 * 60_000;
   }
 
   /**
@@ -56,15 +72,16 @@ export class PaymentEngine {
    * flow has a final answer or hands over to the sweeper. Throws HttpError/FiberError when the
    * payment cannot start (nothing was created).
    */
-  async start(trip: Trip, member: Member, obligationId: string): Promise<{ payment: Payment; done: Promise<{ payment: Payment; failure?: Failure }> }> {
-    const ob0 = this.checkPayable(trip, member, obligationId);
+  async start(trip: Trip, member: Member, obligationId: string, expectedAmountMinor?: string): Promise<{ payment: Payment; done: Promise<{ payment: Payment; failure?: Failure }> }> {
+    const ob0 = this.checkPayable(trip, member, obligationId, expectedAmountMinor);
     await this.port.checkRoute({ debtorMemberId: ob0.fromMemberId, creditorMemberId: ob0.toMemberId, amountMinor: remaining(ob0).toString() });
+    const payerNode = this.port.payerNodeFor ? await this.port.payerNodeFor(ob0.fromMemberId) : null;
 
     // No await between this re-check and the insert: the state cannot change underneath us.
-    const ob = this.checkPayable(trip, member, obligationId);
+    const ob = this.checkPayable(trip, member, obligationId, expectedAmountMinor);
     const payment: Payment = {
       id: ulid(), tripId: trip.id, obligationId: ob.id, amountMinor: remaining(ob).toString(), invoiceAddress: null, paymentHash: null,
-      status: "pending", feeMinor: null, error: null, mode: this.port.mode, createdAt: now(),
+      status: "pending", feeMinor: null, error: null, mode: this.port.mode, createdAt: now(), payerNode,
     };
     try {
       this.store.append(trip.id, [{ type: "PaymentStarted", payment }]);
@@ -86,13 +103,17 @@ export class PaymentEngine {
     return { payment, done };
   }
 
-  private checkPayable(trip: Trip, member: Member, obligationId: string) {
+  private checkPayable(trip: Trip, member: Member, obligationId: string, expectedAmountMinor?: string) {
     const ob = this.store.obligation(obligationId);
     if (!ob || ob.tripId !== trip.id) throw new HttpError(404, "NOT_FOUND", "Obligation not found.");
     if (ob.fromMemberId !== member.id) throw new HttpError(403, "NOT_DEBTOR", "Only the person who owes this can pay it.");
     if (ob.status === "paid" || remaining(ob) === 0n) throw new HttpError(409, "ALREADY_PAID", "This share is already settled.");
     if (this.store.paymentsForObligation(ob.id).some((p) => p.status === "pending")) {
       throw new HttpError(409, "PAYMENT_PENDING", "A payment for this share is already in flight.");
+    }
+    // The person confirmed a specific amount; never charge a different one.
+    if (expectedAmountMinor !== undefined && remaining(ob).toString() !== expectedAmountMinor) {
+      throw new HttpError(409, "AMOUNT_CHANGED", "This share changed since you opened it, so nothing was sent. Close this and check the new amount.");
     }
     return ob;
   }
@@ -117,7 +138,7 @@ export class PaymentEngine {
 
     let payment: Payment;
     try {
-      const r = await this.port.payInvoice({ debtorMemberId: debtorId, invoiceAddress: inv.invoiceAddress, amountMinor: started.amountMinor, asset: trip.asset });
+      const r = await this.port.payInvoice({ debtorMemberId: debtorId, invoiceAddress: inv.invoiceAddress, amountMinor: started.amountMinor, asset: trip.asset, payerNode: started.payerNode });
       payment = this.record(started.id, r);
     } catch (e) {
       if (e instanceof FiberError && e.notSent) return fail(e);
@@ -138,10 +159,17 @@ export class PaymentEngine {
     return { payment };
   }
 
-  /** Write the node's answer. Idempotent: a payment that is no longer pending is returned unchanged. */
+  /**
+   * Write the node's answer. Idempotent: a settled payment, or a failed one the node still calls
+   * failed, is returned unchanged. A success always wins: money that moved is recorded.
+   */
   record(paymentId: string, r: FiberPayResult): Payment {
     const current = this.store.payment(paymentId)!;
-    if (current.status !== "pending" || r.status === "pending") return current;
+    if (r.status === "pending" || current.status === "succeeded") return current;
+    if (current.status === "failed") {
+      if (r.status !== "succeeded") return current;
+      this.log.warn({ paymentId, previous: current.error }, "LATE SUCCESS: a payment recorded as not sent did complete");
+    }
     const ev: LedgerEvent =
       r.status === "succeeded"
         ? { type: "PaymentSettled", paymentId, paymentHash: r.paymentHash || current.paymentHash!, feeMinor: r.feeMinor ?? "0" }
@@ -164,7 +192,7 @@ export class PaymentEngine {
     const ob = this.store.obligation(p.obligationId);
     if (!ob) return p;
     try {
-      const r = await this.port.getPayment({ debtorMemberId: ob.fromMemberId, paymentHash: p.paymentHash });
+      const r = await this.port.getPayment({ debtorMemberId: ob.fromMemberId, paymentHash: p.paymentHash, payerNode: p.payerNode });
       const out = this.record(p.id, r);
       if (out.status === "failed") this.autoNet(p.tripId);
       return out;
@@ -176,10 +204,40 @@ export class PaymentEngine {
           this.autoNet(p.tripId);
         }
       } else {
-        this.log.warn({ paymentId: p.id, err: (e as Error).message }, "could not check payment; will retry");
+        // Money may have moved, so the payment stays pending (and the share locked) until resolved.
+        this.log.warn({ paymentId: p.id, code: (e as FiberError).code, err: (e as Error).message }, "could not check payment; will retry");
       }
-      return this.store.payment(p.id)!;
+      return this.flagIfStuck(this.store.payment(p.id)!, age);
     }
+  }
+
+  /** Long-unresolved payments are flagged (once) so the UI and the operator can see them. */
+  private flagIfStuck(p: Payment, age: number): Payment {
+    if (p.status !== "pending" || p.needsOperator || age <= this.stuckAfterMs) return p;
+    this.log.warn({ paymentId: p.id, tripId: p.tripId, payerNode: p.payerNode }, "NEEDS OPERATOR: payment unresolved; run scripts/resolve-payment.ts after checking the payer node");
+    this.store.append(p.tripId, [{ type: "PaymentFlagged", paymentId: p.id }]);
+    return this.store.payment(p.id)!;
+  }
+
+  /** Re-check payments only inferred as never sent, in case the node later reports success. */
+  private async recheckInferred(): Promise<number> {
+    let changed = 0;
+    const since = new Date(Date.now() - this.recheckForMs).toISOString();
+    for (const p of this.store.failedPaymentsSince(since)) {
+      if (!p.paymentHash || !p.error?.startsWith("NOT_SENT")) continue;
+      const last = this.lastRecheck.get(p.id) ?? 0;
+      if (Date.now() - last < this.recheckEveryMs) continue;
+      this.lastRecheck.set(p.id, Date.now());
+      const ob = this.store.obligation(p.obligationId);
+      if (!ob) continue;
+      try {
+        const r = await this.port.getPayment({ debtorMemberId: ob.fromMemberId, paymentHash: p.paymentHash, payerNode: p.payerNode });
+        if (this.record(p.id, r).status === "succeeded") changed++;
+      } catch {
+        // still unknown to the node: nothing to do
+      }
+    }
+    return changed;
   }
 
   /** Resolve payments left pending (after a crash or a timeout). Returns how many changed. */
@@ -190,7 +248,7 @@ export class PaymentEngine {
       const after = await this.check(p);
       if (after.status !== "pending") changed++;
     }
-    return changed;
+    return changed + (await this.recheckInferred());
   }
 
   /** Cancel debts that run both ways (bookkeeping only). Skips obligations with a payment in flight. */

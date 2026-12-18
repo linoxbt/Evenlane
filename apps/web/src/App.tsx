@@ -397,16 +397,17 @@ function Position({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
           ) : (
             <ul className="nets">
               {view.nets.map((n) => (
-                <li key={`${n.debtorId}-${n.creditorId}`}>
+                <li key={`${n.debtorId}-${n.creditorId}-${n.obligationIds.join(",")}`}>
                   <span>
                     <b>{nameOf(n.debtorId)}</b> {n.debtorId === me ? "owe" : "owes"} <b>{nameOf(n.creditorId)}</b>
+                    {n.paying && <span className="muted"> · payment in progress</span>}
                   </span>
                   <span className="num">{ckb(n.amountMinor)}</span>
                 </li>
               ))}
             </ul>
           )}
-          <p className="muted small">Debts in both directions between two people cancel out automatically, so what is left to pay matches this summary. Each remaining share is paid below.</p>
+          <p className="muted small">Debts in both directions between two people cancel out automatically, so what is left to pay matches this summary. A share with a payment in progress is listed on its own until the payment finishes. Each remaining share is paid below.</p>
         </>
       )}
     </section>
@@ -631,7 +632,12 @@ function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
               )}
               {p.status === "failed" && p.error && <p className="muted small">{friendlyError(p.error)}</p>}
               {p.status === "succeeded" && p.error && <p className="muted small">{friendlyError(p.error)}</p>}
-              {p.status === "pending" && <p className="muted small">Waiting for the Fiber node to confirm. This updates by itself.</p>}
+              {p.status === "pending" &&
+                (p.needsOperator ? (
+                  <p className="muted small">This payment is taking much longer than usual. Whoever runs this Evenlane hub has been alerted to check it on the Fiber node. Don't pay this share again in the meantime.</p>
+                ) : (
+                  <p className="muted small">Waiting for the Fiber node to confirm. This updates by itself.</p>
+                ))}
             </li>
           );
         })}
@@ -688,7 +694,8 @@ function PayPanel({ tripId, obligation, creditor, mode, onClose }: { tripId: str
   const [note, setNote] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => () => void (alive.current = false), []);
-  const amount = formatMinor((BigInt(obligation.amountMinor) - BigInt(obligation.settledMinor)).toString());
+  const amountMinor = (BigInt(obligation.amountMinor) - BigInt(obligation.settledMinor)).toString();
+  const amount = formatMinor(amountMinor);
 
   function finish(p: Payment) {
     setPayment(p);
@@ -705,7 +712,7 @@ function PayPanel({ tripId, obligation, creditor, mode, onClose }: { tripId: str
     setNote(null);
     let p: Payment;
     try {
-      p = (await api.pay(tripId, obligation.id)).data.payment;
+      p = (await api.pay(tripId, obligation.id, amountMinor)).data.payment;
     } catch (e) {
       const err = e as ApiError;
       if (err.body?.payment) setPayment(err.body.payment);

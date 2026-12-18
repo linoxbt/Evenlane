@@ -90,9 +90,12 @@ export const api = {
     tripId: string,
     body: { totalMinor: string; memo: string; splitMode: "equal" | "exact"; shares?: { memberId: string; amountMinor: string }[]; participants?: string[] },
   ) => call<{ receipt: Receipt; obligations: Obligation[] }>("POST", `/trips/${tripId}/receipts`, body, getToken(tripId)).then((r) => r.data),
-  /** Answers within ~20 s; a 202 means the payment is still going and should be polled. */
-  pay: (tripId: string, obligationId: string) =>
-    call<{ payment: Payment }>("POST", `/trips/${tripId}/obligations/${obligationId}/pay`, undefined, getToken(tripId), { timeoutMs: 45_000 }),
+  /**
+   * Answers within ~20 s of the route check; a 202 means the payment is still going and should be polled.
+   * `expectedAmountMinor` is what the person confirmed: the hub refuses to charge anything else.
+   */
+  pay: (tripId: string, obligationId: string, expectedAmountMinor: string) =>
+    call<{ payment: Payment }>("POST", `/trips/${tripId}/obligations/${obligationId}/pay`, { expectedAmountMinor }, getToken(tripId), { timeoutMs: 60_000 }),
   payment: (tripId: string, paymentId: string) =>
     call<{ payment: Payment }>("GET", `/payments/${paymentId}`, undefined, getToken(tripId)).then((r) => r.data.payment),
   async leave(tripId: string) {
