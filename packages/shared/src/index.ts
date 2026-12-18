@@ -1,6 +1,12 @@
 import { z } from "zod";
 
-export const MinorSchema = z.string().regex(/^[0-9]+$/, "BAD_MINOR").max(39);
+/** Fiber amounts are u128 on the wire. */
+export const U128_MAX = (1n << 128n) - 1n;
+export const MinorSchema = z
+  .string()
+  .max(39, "BAD_MINOR")
+  .regex(/^[0-9]+$/, "BAD_MINOR")
+  .refine((v) => /^[0-9]+$/.test(v) && BigInt(v) <= U128_MAX, "BAD_MINOR");
 export type Minor = string;
 
 export const AssetSchema = z.discriminatedUnion("kind", [
@@ -34,6 +40,8 @@ export type Member = {
   fiberPubkey: string | null;
   tokenHash: string;
   joinedAt: string;
+  /** Set when the member left the tab. They keep their name in history but drop out of new splits. */
+  leftAt?: string;
 };
 /** What the API returns about a member: never the token hash. */
 export type PublicMember = Omit<Member, "tokenHash">;
@@ -49,6 +57,8 @@ export type Receipt = {
   memo: string;
   splitMode: SplitMode;
   shares?: Share[];
+  /** Equal split: who shared the receipt (everyone in the tab when omitted). */
+  participants?: string[];
   createdAt: string;
 };
 
@@ -61,6 +71,8 @@ export type Obligation = {
   amountMinor: Minor;
   settledMinor: Minor;
   status: "open" | "paid";
+  /** Part of settledMinor that was cancelled against a debt the other way (no money moved). */
+  offsetMinor?: Minor;
   createdAt: string;
 };
 
@@ -100,7 +112,13 @@ export type LedgerEvent =
   | { type: "PaymentStarted"; payment: Payment }
   | { type: "PaymentInvoiced"; paymentId: string; invoiceAddress: string; paymentHash: string }
   | { type: "PaymentSettled"; paymentId: string; paymentHash: string; feeMinor: Minor }
-  | { type: "PaymentFailed"; paymentId: string; error: string };
+  | { type: "PaymentFailed"; paymentId: string; error: string }
+  | { type: "ObligationsOffset"; offsets: { obligationId: string; amountMinor: Minor }[] }
+  | { type: "MemberLeft"; memberId: string; at: string };
+
+// ---- limits ----
+export const MAX_MEMBERS = 50;
+export const MAX_RECEIPTS = 500;
 
 // ---- HTTP request bodies ----
 
@@ -127,7 +145,9 @@ export const AddReceiptBody = z.object({
   totalMinor: MinorSchema,
   memo: z.string().trim().min(1).max(120),
   splitMode: z.enum(["equal", "exact"]),
-  shares: z.array(z.object({ memberId: z.string().min(1), amountMinor: MinorSchema })).optional(),
+  shares: z.array(z.object({ memberId: z.string().min(1).max(40), amountMinor: MinorSchema })).max(MAX_MEMBERS).optional(),
+  /** Equal split only: who shares this receipt. Defaults to everyone in the trip. */
+  participants: z.array(z.string().min(1).max(40)).min(1).max(MAX_MEMBERS).optional(),
 });
 
 export const SetPubkeyBody = z.object({ fiberPubkey: FiberPubkeySchema });

@@ -1,20 +1,21 @@
 // Append-only event log + projection tables in one SQLite file (docs/SPEC.md §8, §18).
 // Uses node:sqlite (built into Node 22) instead of better-sqlite3: no native build step.
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { LedgerEvent, Member, Obligation, Payment, Receipt, Trip } from "@evenlane/shared";
-import { settle } from "@evenlane/ledger";
+import { applyOffset, remaining, settle } from "@evenlane/ledger";
 
 const PROJECTION_TABLES = ["payments", "obligations", "receipts", "members", "trips"] as const;
 
 export class Store {
   readonly db: DatabaseSync;
+  private stmts = new Map<string, StatementSync>();
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
-    if (path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL;");
+    if (path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     this.db.exec(`
       PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS events (
@@ -24,7 +25,7 @@ export class Store {
         payload_json TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS events_trip ON events(trip_id);
+      CREATE INDEX IF NOT EXISTS events_trip ON events(trip_id, id);
       CREATE TABLE IF NOT EXISTS trips (
         seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
         join_code TEXT UNIQUE NOT NULL, data TEXT NOT NULL);
@@ -42,15 +43,32 @@ export class Store {
         trip_id TEXT NOT NULL REFERENCES trips(id), obligation_id TEXT NOT NULL REFERENCES obligations(id),
         status TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS payments_status ON payments(status);
+      CREATE INDEX IF NOT EXISTS members_trip ON members(trip_id);
+      CREATE INDEX IF NOT EXISTS receipts_trip ON receipts(trip_id);
+      CREATE INDEX IF NOT EXISTS obligations_trip ON obligations(trip_id);
+      CREATE INDEX IF NOT EXISTS payments_trip ON payments(trip_id);
+      CREATE INDEX IF NOT EXISTS payments_obligation ON payments(obligation_id);
+      -- At most one payment in flight per obligation, enforced by the database itself.
+      CREATE UNIQUE INDEX IF NOT EXISTS payments_one_pending ON payments(obligation_id) WHERE status = 'pending';
     `);
+  }
+
+  /** Prepared statements are compiled once and reused. */
+  private q(sql: string): StatementSync {
+    let s = this.stmts.get(sql);
+    if (!s) this.stmts.set(sql, (s = this.db.prepare(sql)));
+    return s;
+  }
+
+  close(): void {
+    this.db.close();
   }
 
   /** Insert events and update the projection in one transaction. */
   append(tripId: string, events: LedgerEvent[]): void {
-    const insert = this.db.prepare("INSERT INTO events (trip_id, type, payload_json, created_at) VALUES (?, ?, ?, ?)");
     this.tx(() => {
       for (const e of events) {
-        insert.run(tripId, e.type, JSON.stringify(e), new Date().toISOString());
+        this.q("INSERT INTO events (trip_id, type, payload_json, created_at) VALUES (?, ?, ?, ?)").run(tripId, e.type, JSON.stringify(e), new Date().toISOString());
         this.project(e);
       }
     });
@@ -67,66 +85,104 @@ export class Store {
     }
   }
 
+  /**
+   * Apply one event to the projection. Payment events are idempotent: a late or repeated answer
+   * from the node never throws and never settles an obligation twice. Decisions depend only on
+   * the projection state at that point in the log, so replay reproduces them exactly.
+   */
   private project(e: LedgerEvent): void {
-    const db = this.db;
     switch (e.type) {
       case "TripCreated":
-        db.prepare("INSERT INTO trips (id, join_code, data) VALUES (?, ?, ?)").run(e.trip.id, e.trip.joinCode, JSON.stringify(e.trip));
+        this.q("INSERT INTO trips (id, join_code, data) VALUES (?, ?, ?)").run(e.trip.id, e.trip.joinCode, JSON.stringify(e.trip));
         return;
       case "MemberJoined":
-        db.prepare("INSERT INTO members (id, trip_id, token_hash, data) VALUES (?, ?, ?, ?)").run(e.member.id, e.member.tripId, e.member.tokenHash, JSON.stringify(e.member));
+        this.q("INSERT INTO members (id, trip_id, token_hash, data) VALUES (?, ?, ?, ?)").run(e.member.id, e.member.tripId, e.member.tokenHash, JSON.stringify(e.member));
         return;
       case "MemberPubkeySet": {
-        const m = this.member(e.memberId);
-        if (!m) throw new Error(`projection: member ${e.memberId} missing`);
-        db.prepare("UPDATE members SET data = ? WHERE id = ?").run(JSON.stringify({ ...m, fiberPubkey: e.fiberPubkey }), m.id);
+        const m = this.mustMember(e.memberId);
+        this.putMember({ ...m, fiberPubkey: e.fiberPubkey });
+        return;
+      }
+      case "MemberLeft": {
+        const m = this.mustMember(e.memberId);
+        if (!m.leftAt) this.putMember({ ...m, leftAt: e.at });
         return;
       }
       case "ReceiptAdded":
-        db.prepare("INSERT INTO receipts (id, trip_id, data) VALUES (?, ?, ?)").run(e.receipt.id, e.receipt.tripId, JSON.stringify(e.receipt));
+        this.q("INSERT INTO receipts (id, trip_id, data) VALUES (?, ?, ?)").run(e.receipt.id, e.receipt.tripId, JSON.stringify(e.receipt));
         return;
       case "ObligationsIssued":
         for (const o of e.obligations) {
-          db.prepare("INSERT INTO obligations (id, trip_id, receipt_id, data) VALUES (?, ?, ?, ?)").run(o.id, o.tripId, o.receiptId, JSON.stringify(o));
+          this.q("INSERT INTO obligations (id, trip_id, receipt_id, data) VALUES (?, ?, ?, ?)").run(o.id, o.tripId, o.receiptId, JSON.stringify(o));
         }
         return;
+      case "ObligationsOffset":
+        for (const x of e.offsets) this.putObligation(applyOffset(this.mustObligation(x.obligationId), x.amountMinor));
+        return;
       case "PaymentStarted":
-        db.prepare("INSERT INTO payments (id, trip_id, obligation_id, status, data) VALUES (?, ?, ?, ?, ?)").run(
+        this.q("INSERT INTO payments (id, trip_id, obligation_id, status, data) VALUES (?, ?, ?, ?, ?)").run(
           e.payment.id, e.payment.tripId, e.payment.obligationId, e.payment.status, JSON.stringify(e.payment));
         return;
       case "PaymentInvoiced": {
-        const p = this.payment(e.paymentId)!;
-        this.putPayment({ ...p, invoiceAddress: e.invoiceAddress, paymentHash: e.paymentHash });
+        const p = this.mustPayment(e.paymentId);
+        if (p.status === "pending") this.putPayment({ ...p, invoiceAddress: e.invoiceAddress, paymentHash: e.paymentHash });
         return;
       }
       case "PaymentSettled": {
-        const p = this.payment(e.paymentId)!;
-        this.putPayment({ ...p, status: "succeeded", paymentHash: e.paymentHash, feeMinor: e.feeMinor, error: null });
-        const o = this.obligation(p.obligationId)!;
-        const next = settle(o, p.amountMinor);
-        db.prepare("UPDATE obligations SET data = ? WHERE id = ?").run(JSON.stringify(next), o.id);
+        const p = this.mustPayment(e.paymentId);
+        if (p.status === "succeeded") return; // repeated answer: nothing to do
+        const o = this.mustObligation(p.obligationId);
+        const fits = o.status === "open" && remaining(o) === BigInt(p.amountMinor);
+        // A payment that really happened is always recorded as succeeded. It settles the obligation
+        // only if it matches what is still owed; otherwise it is kept as an overpayment to resolve by hand.
+        this.putPayment({
+          ...p, status: "succeeded", paymentHash: e.paymentHash, feeMinor: e.feeMinor,
+          error: fits ? null : "OVERPAID: this share was already settled when the payment completed; settle the difference by hand.",
+        });
+        if (fits) this.putObligation(settle(o, p.amountMinor));
         return;
       }
       case "PaymentFailed": {
-        const p = this.payment(e.paymentId)!;
-        this.putPayment({ ...p, status: "failed", error: e.error });
+        const p = this.mustPayment(e.paymentId);
+        if (p.status === "pending") this.putPayment({ ...p, status: "failed", error: e.error });
         return;
       }
     }
   }
 
+  private mustMember(id: string): Member {
+    const m = this.member(id);
+    if (!m) throw new Error(`projection: member ${id} missing`);
+    return m;
+  }
+  private mustObligation(id: string): Obligation {
+    const o = this.obligation(id);
+    if (!o) throw new Error(`projection: obligation ${id} missing`);
+    return o;
+  }
+  private mustPayment(id: string): Payment {
+    const p = this.payment(id);
+    if (!p) throw new Error(`projection: payment ${id} missing`);
+    return p;
+  }
+  private putMember(m: Member) {
+    this.q("UPDATE members SET data = ? WHERE id = ?").run(JSON.stringify(m), m.id);
+  }
+  private putObligation(o: Obligation) {
+    this.q("UPDATE obligations SET data = ? WHERE id = ?").run(JSON.stringify(o), o.id);
+  }
   private putPayment(p: Payment) {
-    this.db.prepare("UPDATE payments SET status = ?, data = ? WHERE id = ?").run(p.status, JSON.stringify(p), p.id);
+    this.q("UPDATE payments SET status = ?, data = ? WHERE id = ?").run(p.status, JSON.stringify(p), p.id);
   }
 
   // ---------- reads ----------
 
   private one<T>(sql: string, ...args: (string | number)[]): T | null {
-    const row = this.db.prepare(sql).get(...args) as { data: string } | undefined;
+    const row = this.q(sql).get(...args) as { data: string } | undefined;
     return row ? (JSON.parse(row.data) as T) : null;
   }
   private many<T>(sql: string, ...args: (string | number)[]): T[] {
-    return (this.db.prepare(sql).all(...args) as { data: string }[]).map((r) => JSON.parse(r.data) as T);
+    return (this.q(sql).all(...args) as { data: string }[]).map((r) => JSON.parse(r.data) as T);
   }
 
   trip(id: string) { return this.one<Trip>("SELECT data FROM trips WHERE id = ?", id); }
@@ -134,13 +190,24 @@ export class Store {
   member(id: string) { return this.one<Member>("SELECT data FROM members WHERE id = ?", id); }
   memberByTokenHash(h: string) { return this.one<Member>("SELECT data FROM members WHERE token_hash = ?", h); }
   members(tripId: string) { return this.many<Member>("SELECT data FROM members WHERE trip_id = ? ORDER BY seq", tripId); }
+  receipt(id: string) { return this.one<Receipt>("SELECT data FROM receipts WHERE id = ?", id); }
   receipts(tripId: string) { return this.many<Receipt>("SELECT data FROM receipts WHERE trip_id = ? ORDER BY seq", tripId); }
+  receiptCount(tripId: string): number {
+    return Number((this.q("SELECT COUNT(*) AS n FROM receipts WHERE trip_id = ?").get(tripId) as { n: number }).n);
+  }
   obligations(tripId: string) { return this.many<Obligation>("SELECT data FROM obligations WHERE trip_id = ? ORDER BY seq", tripId); }
   obligation(id: string) { return this.one<Obligation>("SELECT data FROM obligations WHERE id = ?", id); }
   payments(tripId: string) { return this.many<Payment>("SELECT data FROM payments WHERE trip_id = ? ORDER BY seq", tripId); }
   payment(id: string) { return this.one<Payment>("SELECT data FROM payments WHERE id = ?", id); }
   paymentsForObligation(id: string) { return this.many<Payment>("SELECT data FROM payments WHERE obligation_id = ? ORDER BY seq", id); }
   pendingPayments() { return this.many<Payment>("SELECT data FROM payments WHERE status = 'pending' ORDER BY seq"); }
+  pendingPaymentsForTrip(tripId: string) { return this.many<Payment>("SELECT data FROM payments WHERE trip_id = ? AND status = 'pending' ORDER BY seq", tripId); }
+
+  /** Id of the newest event for a trip. Every change to a trip is an event, so this versions the trip view. */
+  tripVersion(tripId: string): number {
+    const row = this.q("SELECT MAX(id) AS v FROM events WHERE trip_id = ?").get(tripId) as { v: number | null };
+    return Number(row.v ?? 0);
+  }
 
   // ---------- replay (§18) ----------
 
@@ -152,7 +219,7 @@ export class Store {
   }
 
   rebuildProjection(): void {
-    const events = this.db.prepare("SELECT payload_json FROM events ORDER BY id").all() as { payload_json: string }[];
+    const events = this.q("SELECT payload_json FROM events ORDER BY id").all() as { payload_json: string }[];
     this.tx(() => {
       for (const t of PROJECTION_TABLES) this.db.exec(`DELETE FROM ${t}`);
       for (const r of events) this.project(JSON.parse(r.payload_json) as LedgerEvent);

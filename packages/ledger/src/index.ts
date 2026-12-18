@@ -161,6 +161,60 @@ export function netEdges(obligations: Obligation[]): NetEdge[] {
   return edges;
 }
 
+// ---------- offsets ----------
+
+export type Offset = { obligationId: string; amountMinor: string };
+
+/**
+ * Cancel debts that run both ways between two people, so what is left to pay equals the
+ * netted view. For each pair with open debt in both directions, min(a->b, b->a) is applied
+ * to each side, oldest obligation first. No money moves; this is bookkeeping.
+ * Obligations in `locked` (a payment is in flight for them) are left alone.
+ */
+export function computeOffsets(obligations: Obligation[], locked: Set<string> = new Set()): Offset[] {
+  const dir = new Map<string, Obligation[]>();
+  for (const o of obligations) {
+    if (o.status !== "open" || locked.has(o.id) || remaining(o) <= 0n) continue;
+    const k = `${o.fromMemberId}\u0000${o.toMemberId}`;
+    (dir.get(k) ?? dir.set(k, []).get(k)!).push(o);
+  }
+  const out: Offset[] = [];
+  const take = (list: Obligation[], amount: bigint) => {
+    let left = amount;
+    for (const o of [...list].sort(byAge)) {
+      if (left === 0n) break;
+      const x = remaining(o) < left ? remaining(o) : left;
+      out.push({ obligationId: o.id, amountMinor: x.toString() });
+      left -= x;
+    }
+  };
+  const seen = new Set<string>();
+  for (const k of [...dir.keys()].sort()) {
+    const [a, b] = k.split("\u0000");
+    const pair = a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
+    if (seen.has(pair)) continue;
+    seen.add(pair);
+    const ab = dir.get(`${a}\u0000${b}`) ?? [];
+    const ba = dir.get(`${b}\u0000${a}`) ?? [];
+    if (!ab.length || !ba.length) continue;
+    const sum = (l: Obligation[]) => l.reduce((s, o) => s + remaining(o), 0n);
+    const x = sum(ab) < sum(ba) ? sum(ab) : sum(ba);
+    if (x === 0n) continue;
+    take(ab, x);
+    take(ba, x);
+  }
+  return out;
+}
+
+/** Apply a bookkeeping offset to one obligation. */
+export function applyOffset(o: Obligation, amountMinor: string): Obligation {
+  const amt = parseMinor(amountMinor);
+  if (amt <= 0n || amt > remaining(o)) throw new LedgerError("BAD_OFFSET");
+  const settled = parseMinor(o.settledMinor) + amt;
+  const offset = parseMinor(o.offsetMinor ?? "0") + amt;
+  return { ...o, settledMinor: settled.toString(), offsetMinor: offset.toString(), status: settled === parseMinor(o.amountMinor) ? "paid" : "open" };
+}
+
 // ---------- settlement (§7.4) ----------
 
 /** Apply a successful payment of `amount` to an obligation. Full remaining amount only in v1. */

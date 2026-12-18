@@ -3,5 +3,9 @@ apps/web/dist
 data
 nodes
 .git
+.env
+.env.*
+!.env.example
 docs/*.mp4
 docs/*.pdf
+*.log

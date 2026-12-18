@@ -10,7 +10,8 @@ const NODES = [
   { name: "a", role: "payer", rpc: 8227, p2p: 8118 },
   { name: "b", role: "payee", rpc: 8237, p2p: 8119 },
 ];
-const FIBER_CONFIG = process.env.FIBER_TESTNET_CONFIG ?? "/home/user/nervosnetwork/fiber/config/testnet/config.yml";
+// Path to config/testnet/config.yml from a nervosnetwork/fiber checkout (v0.10.1).
+const FIBER_CONFIG = process.env.FIBER_TESTNET_CONFIG;
 const CKB_RPC = process.env.CKB_RPC_URL ?? "https://testnet.ckb.dev/";
 
 const client = new ccc.ClientPublicTestnet();
@@ -20,7 +21,11 @@ for (const n of NODES) {
   const keyPath = join(dir, "ckb", "key");
   if (!existsSync(keyPath)) writeFileSync(keyPath, randomBytes(32).toString("hex") + "\n", { mode: 0o600 });
   const cfgPath = join(dir, "config.yml");
-  if (!existsSync(cfgPath) && existsSync(FIBER_CONFIG)) {
+  if (!existsSync(cfgPath)) {
+    if (!FIBER_CONFIG || !existsSync(FIBER_CONFIG)) {
+      console.error(`missing ${cfgPath}: set FIBER_TESTNET_CONFIG to fiber's config/testnet/config.yml`);
+      process.exit(1);
+    }
     let cfg = readFileSync(FIBER_CONFIG, "utf8");
     cfg = cfg.replace('listening_addr: "/ip4/0.0.0.0/tcp/8228"', `listening_addr: "/ip4/127.0.0.1/tcp/${n.p2p}"`);
     cfg = cfg.replace('listening_addr: "127.0.0.1:8227"', `listening_addr: "127.0.0.1:${n.rpc}"`);

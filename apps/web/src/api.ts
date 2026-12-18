@@ -6,19 +6,34 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown, token?: string | null): Promise<{ status: number; data: T }> {
+async function call<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  token?: string | null,
+  opts: { timeoutMs?: number; etag?: string } = {},
+): Promise<{ status: number; data: T; etag: string | null }> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["content-type"] = "application/json";
   if (token) headers.authorization = `Bearer ${token}`;
+  if (opts.etag) headers["if-none-match"] = opts.etag;
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  } catch {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: "no-store",
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
+    });
+  } catch (e) {
+    if ((e as Error)?.name === "TimeoutError") throw new ApiError(0, "TIMEOUT", "Evenlane took too long to answer. Check your connection and try again.");
     throw new ApiError(0, "NETWORK", "Can't reach Evenlane. Check your connection and try again.");
   }
+  if (res.status === 304) return { status: 304, data: null as T, etag: opts.etag ?? null };
   const data = await res.json().catch(() => ({}));
   if (!res.ok && res.status !== 202) throw new ApiError(res.status, data.error ?? "ERROR", data.message ?? `Request failed (${res.status}).`, data);
-  return { status: res.status, data: data as T };
+  return { status: res.status, data: data as T, etag: res.headers.get("etag") };
 }
 
 // ---- session tokens: one per trip, kept on this device only ----
@@ -27,7 +42,11 @@ const TRIPS_KEY = "evenlane.trips";
 export const getToken = (tripId: string) => localStorage.getItem(TOKEN_KEY(tripId));
 export type SavedTrip = { id: string; name: string; me: string };
 export function savedTrips(): SavedTrip[] {
-  try { return JSON.parse(localStorage.getItem(TRIPS_KEY) ?? "[]"); } catch { return []; }
+  try {
+    return JSON.parse(localStorage.getItem(TRIPS_KEY) ?? "[]");
+  } catch {
+    return [];
+  }
 }
 function remember(trip: Trip, member: PublicMember, token: string) {
   localStorage.setItem(TOKEN_KEY(trip.id), token);
@@ -35,8 +54,17 @@ function remember(trip: Trip, member: PublicMember, token: string) {
   list.unshift({ id: trip.id, name: trip.name, me: member.displayName });
   localStorage.setItem(TRIPS_KEY, JSON.stringify(list.slice(0, 20)));
 }
+/** Drop a tab from this device (after leaving it, or when its token no longer works). */
+export function forget(tripId: string) {
+  localStorage.removeItem(TOKEN_KEY(tripId));
+  localStorage.setItem(TRIPS_KEY, JSON.stringify(savedTrips().filter((t) => t.id !== tripId)));
+}
 
 type Joined = { trip: Trip; member: PublicMember; token: string };
+export type JoinPreview = { tripId: string; tripName: string; members: string[] };
+
+// Conditional loads: the hub answers 304 when the tab has not changed since the last load.
+const lastView = new Map<string, { etag: string; view: TripView }>();
 
 export const api = {
   health: () => call<{ ok: boolean; fiberMode: "mock" | "live"; liveProofHash: string | null }>("GET", "/health").then((r) => r.data),
@@ -50,12 +78,26 @@ export const api = {
     remember(data.trip, data.member, data.token);
     return data;
   },
-  joinPreview: (code: string) => call<{ tripName: string; members: string[] }>("GET", `/join/${encodeURIComponent(code)}`).then((r) => r.data),
-  trip: (tripId: string) => call<TripView>("GET", `/trips/${tripId}`, undefined, getToken(tripId)).then((r) => r.data),
-  addReceipt: (tripId: string, body: { totalMinor: string; memo: string; splitMode: "equal" | "exact"; shares?: { memberId: string; amountMinor: string }[] }) =>
-    call<{ receipt: Receipt; obligations: Obligation[] }>("POST", `/trips/${tripId}/receipts`, body, getToken(tripId)).then((r) => r.data),
+  joinPreview: (code: string) => call<JoinPreview>("GET", `/join/${encodeURIComponent(code)}`).then((r) => r.data),
+  async trip(tripId: string): Promise<TripView> {
+    const prev = lastView.get(tripId);
+    const r = await call<TripView>("GET", `/trips/${tripId}`, undefined, getToken(tripId), { etag: prev?.etag });
+    if (r.status === 304 && prev) return prev.view;
+    if (r.etag) lastView.set(tripId, { etag: r.etag, view: r.data });
+    return r.data;
+  },
+  addReceipt: (
+    tripId: string,
+    body: { totalMinor: string; memo: string; splitMode: "equal" | "exact"; shares?: { memberId: string; amountMinor: string }[]; participants?: string[] },
+  ) => call<{ receipt: Receipt; obligations: Obligation[] }>("POST", `/trips/${tripId}/receipts`, body, getToken(tripId)).then((r) => r.data),
+  /** Answers within ~20 s; a 202 means the payment is still going and should be polled. */
   pay: (tripId: string, obligationId: string) =>
-    call<{ payment: Payment }>("POST", `/trips/${tripId}/obligations/${obligationId}/pay`, undefined, getToken(tripId)),
+    call<{ payment: Payment }>("POST", `/trips/${tripId}/obligations/${obligationId}/pay`, undefined, getToken(tripId), { timeoutMs: 45_000 }),
   payment: (tripId: string, paymentId: string) =>
     call<{ payment: Payment }>("GET", `/payments/${paymentId}`, undefined, getToken(tripId)).then((r) => r.data.payment),
+  async leave(tripId: string) {
+    await call<{ ok: true }>("POST", `/trips/${tripId}/members/me/leave`, undefined, getToken(tripId));
+    forget(tripId);
+    lastView.delete(tripId);
+  },
 };
