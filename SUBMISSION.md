@@ -19,7 +19,7 @@ Groups who settle up with each other again and again: flatmates, friends on a tr
 
 ## Hosted product interface
 
-- URL: https://evenlane-production.up.railway.app (**live mode**: real Fiber payments on CKB testnet, badge `LIVE · testnet`)
+- URL: https://evenlane.netlify.app (frontend on Netlify; API and both Fiber nodes on Railway at https://evenlane-production.up.railway.app) (**live**: real Fiber payments on CKB testnet, badge `LIVE · testnet`)
 - Mode: **live**. The container runs the two demo fnn v0.10.1 nodes (payer and payee, with their open 2000 CKB testnet channel) next to the hub. Each tab's organizer is paid on the payee node and every guest pays from the payer node, so any visitor can start a tab, invite friends and settle a share as a real Fiber payment. First hosted payment: `0xebee1f9ec93501470917bed77236fc4cdbb6482221bb7e5522be19d3eebc0ab5` (1 CKB, `succeeded` in 2.1 s). The node keys and channel state ship as an AES-256-GCM encrypted bundle (`deploy/nodes.bundle.enc`); the key is only in the Railway variables.
 
 ## Video demonstration
