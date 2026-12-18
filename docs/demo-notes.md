@@ -1,0 +1,82 @@
+# Demo notes: live Fiber testnet run
+
+Run on 18 Dec 2026 (UTC) on one Linux machine with two local fnn nodes and a direct channel.
+
+## Versions
+
+- fnn `0.10.1` (commit `d9b6bbd 2026-11-14`), built from source at tag `v0.10.1`
+- Node.js 22.23, CKB testnet RPC `https://testnet.ckb.dev/`
+- chain_hash `0x10639e0895502b5688a6be8cf69460d76541bfa4821629d86d62ba0aae3f9606` (CKB testnet)
+
+## Nodes
+
+| node | role | pubkey | RPC |
+|---|---|---|---|
+| a | payer (Bao) | `027aef3df427634924fdc1f8737fec0c3405d25913dbc7e66dc636fb8a85d20e91` | 127.0.0.1:8227 |
+| b | payee (Ada) | `02667fe72c2bb9e6b63f1dccb1df3af405aab0a3067c42bc2ac367690e65856bda` | 127.0.0.1:8237 |
+
+Funding addresses (testnet):
+
+- a: `ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqf8v8k8fydv46zcdtjudl9pdxepp5d8kds3xf3yl`
+- b: `ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqgn2th9cxg73u30uyyss92lmd0gr5p5geclmh5aa`
+
+Both funded with 10,000 testnet CKB from the Pudge faucet, faucet tx
+`0x5243e5c76eeaa3dbf09742f36e5efb5541bce1d6629a1e324e3a1cb43799b9cb`.
+
+## Channel
+
+- `open_channel` from a to b, `funding_amount` `0x2e90edd000` (2000 CKB); b auto-accepted.
+- temporary_channel_id `0xe3e1a5b19b4a581af803c302fa66ea7f0ea8ad23bee78249f07766e6aea09b81`
+- channel_id `0xc78c19c4f32d8729a6680fb56040e1af51c1a9809aba01949d75b8256912c463`
+- funding tx `0x0615a10877a1ff73b052249349464808426d1c3becccdedcb8695444c9018925` (committed in testnet block `0x1657979`)
+- State reached `ChannelReady` about 3 minutes after `open_channel`.
+
+## Live payment (the proof)
+
+Trip "Lisbon weekend": Ada, Bao, Cho. Ada adds "dinner", 10 CKB, split equally.
+Shares 333333334 / 333333333 / 333333333; Bao owes Ada 333333333 shannons (`0x13de4355`).
+Bao pays through the hub (`FIBER_MODE=live`):
+
+```
+payment hash  0xb0681bab2bb5e279009b597fe6fa9a302ced0e24ecb9adcf7043c24d0400df81
+amount        333333333 shannons (3.33333333 CKB)
+fee           0
+```
+
+`get_payment` on the payer node:
+
+```json
+{"payment_hash":"0xb0681bab2bb5e279009b597fe6fa9a302ced0e24ecb9adcf7043c24d0400df81",
+ "payment_preimage":"0x2e86a498fb6d2533f8702bebfc5557ee2d92bb2f38c5e44f273d52cc15d2fa24",
+ "status":"Success","fee":"0x0","failed_error":null}
+```
+
+After the payment, `list_channels` on node a shows `remote_balance` `0x13de4355`: exactly Bao's share moved to Ada's node.
+
+### Second live payment, recorded in the demo video
+
+The same flow driven through the web UI on three phones (`docs/evenlane-demo.mp4`):
+
+```
+payment hash  0x3129f67659e16d476ec67ad6590d2662414aa38dacd474e076bc1d2b9cfc31c6
+preimage      0x52bd05d5c699e4b6da132d6d0d901ae745314cb763d6cdf032fa15b1bc4edaf3
+status        Success, fee 0x0
+```
+
+Node a's channel `remote_balance` then read `0x27bc86aa` = 666666666 shannons: two shares of 333333333.
+sha256(preimage) equals the payment hash, so the hash plus the preimage is a receipt anyone can verify.
+
+## Where the nodes and this spec differed
+
+- `new_invoice` accepted `final_expiry_delta` (`0x36ee800`, 16 h). The `final_cltv` fallback was not needed.
+- `node_info.addresses` is empty unless `announced_addrs` is configured. The payee multiaddr for `connect_peer` comes from node b's log line "Started listening tentacle on [...]".
+- Channel `state` is an object (`{"state_name": "...", "state_flags": ...}`), as expected in SPEC §11.4.
+- Node b auto-accepted the channel (default auto-accept minimum 100 CKB, below our 2000 CKB funding).
+
+## Implementation choices that differ from the spec text
+
+- SQLite uses Node's built-in `node:sqlite` instead of better-sqlite3 (no native build, same schema and transactions).
+- The live adapter calls fnn JSON-RPC directly instead of `@fiber-pay/sdk` (the spec allows this; fewer moving parts).
+- API routes live under `/api`; `GET /api/join/:code` adds a public preview (trip name and member names) for the share link.
+- `Payment` carries a `mode` field (`mock` or `live`) so the UI can label mock hashes per payment.
+- `EVENLANE_MEMBER_NODE_MAP_FILE` is re-read on every pay, so the demo binds members without a hub restart.
