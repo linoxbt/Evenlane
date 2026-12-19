@@ -71,6 +71,20 @@ if [ "$role" = "nodes" ] || [ "${EVENLANE_RUN_NODES:-}" = "1" ]; then
   if tar czf "$backup_dir/fiber-$stamp.tgz.part" -C "$nodes_dir" --exclude='*.log' --exclude='*.pid' . ; then
     mv "$backup_dir/fiber-$stamp.tgz.part" "$backup_dir/fiber-$stamp.tgz"
     echo "evenlane-entrypoint: channel-state backup $backup_dir/fiber-$stamp.tgz" >&2
+    if [ -n "${BACKUP_S3_BUCKET:-}" ] && [ -n "${EVENLANE_BACKUP_KEY:-}" ]; then
+      # Copy off the volume, encrypted (the archive holds the node keys and their password).
+      # In the background: a slow or failed upload must never keep the nodes from starting.
+      (
+        enc="$backup_dir/fiber-$stamp.tgz.enc"
+        if EVENLANE_NODES_BUNDLE_KEY="$EVENLANE_BACKUP_KEY" node /app/scripts/node-bundle.mjs encrypt "$backup_dir/fiber-$stamp.tgz" "$enc" \
+          && node /app/scripts/s3-put.mjs "$enc" "fiber/fiber-$stamp.tgz.enc"; then
+          echo "evenlane-entrypoint: off-volume copy fiber/fiber-$stamp.tgz.enc uploaded" >&2
+        else
+          echo "evenlane-entrypoint: WARNING off-volume copy of the backup failed" >&2
+        fi
+        rm -f "$enc"
+      ) &
+    fi
   else
     rm -f "$backup_dir/fiber-$stamp.tgz.part"
     echo "evenlane-entrypoint: WARNING channel-state backup failed" >&2
