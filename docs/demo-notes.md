@@ -79,7 +79,7 @@ status        Success on the payer node, fee 0x0
 
 Node a's channel then read `local_balance` 189000000001 and `remote_balance` 999999999: three shares of 333333333 in total.
 
-### Fourth live payment, recorded in the current demo video
+### Fourth live payment, recorded in the second demo video
 
 Ada adds a 10 CKB dinner (all three). Bao adds a 3 CKB taxi shared only with Ada, so Ada owes Bao 150000000 and Bao owes Ada 333333333. The hub offsets the two (`ObligationsOffset`), and Bao pays the remaining 183333333 shannons through the web UI:
 
@@ -98,7 +98,7 @@ The same two nodes and channel now run inside the hosted container (`EVENLANE_RU
 | Amount | Payment hash | Notes |
 |---|---|---|
 | 1 CKB (100000000 shannons) | `0xebee1f9ec93501470917bed77236fc4cdbb6482221bb7e5522be19d3eebc0ab5` | First hosted payment, settled in 2.1 s |
-| 1.83333333 CKB (183333333 shannons) | `0x8dc7fac9520e32fbbd2b520cb05b0f524f1647731bbc119dfeb0f8f5ec89f515` | Bao pays Ada after the taxi offset; the one in the current video |
+| 1.83333333 CKB (183333333 shannons) | `0x8dc7fac9520e32fbbd2b520cb05b0f524f1647731bbc119dfeb0f8f5ec89f515` | Bao pays Ada after the taxi offset; the one in the second video |
 
 ## Where the nodes and this spec differed
 
@@ -130,3 +130,17 @@ its copy so it can never start them again.
   `succeeded` in 2.2 s. Its proof page shows the payment secret hashing to the payment hash.
 - The hub was redeployed twice afterwards; the nodes kept running (one node start in the logs, at
   the move).
+
+## Current demo video (19 Dec 2026)
+
+`docs/evenlane-demo.mp4` was re-recorded from https://evenlane.netlify.app. The capture made a real
+payment through the hosted app: Bao pays Ada 1.83333333 CKB after the taxi offset,
+`0x9e43b766f05370606ceaf62935737b2a2772fa2d27a59d1e1844e15a8ba63f92`. Its proof page,
+https://evenlane.netlify.app/proof/0x9e43b766f05370606ceaf62935737b2a2772fa2d27a59d1e1844e15a8ba63f92,
+shows the secret hashing to the payment hash.
+
+Recording it turned up two web bugs, both fixed and deployed before the final capture:
+- A guest's receipt failed with `GUEST_TO_GUEST` when nobody was unticked, because the form sent no
+  participant list and the hub split the receipt across the whole tab.
+- On phones, the Pay and node-to-node sheets opened below the visible screen: the page fade-in left a
+  transform on `<main>`, which trapped the sheets' `position: fixed`.
