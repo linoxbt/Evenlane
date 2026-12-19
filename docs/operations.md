@@ -12,16 +12,26 @@ channel is open, and never run the same node keys in two places.
 - **On every boot**, before the nodes start, the entrypoint writes a cold copy of `/data/fiber`
   to `/data/backups/fiber-<UTC time>.tgz` (the stores are closed, so the copy is consistent).
   The newest 10 are kept (`EVENLANE_BACKUP_KEEP`).
-- **Railway volume backups** keep copies of the whole volume (database + node state) outside
-  the running container. Schedule them in the service's Backups tab.
+- **Off the volume:** with `BACKUP_S3_*` and `EVENLANE_BACKUP_KEY` set (the nodes service has
+  them), each boot backup is encrypted with AES-256-GCM (`scripts/node-bundle.mjs`, key
+  `EVENLANE_BACKUP_KEY`) and uploaded to the `fiber-backups` Railway bucket as
+  `fiber/fiber-<UTC time>.tgz.enc` (`scripts/s3-put.mjs`). The archive holds the node keys and
+  their password, so only the encrypted copy leaves the volume. Keep a copy of
+  `EVENLANE_BACKUP_KEY` outside Railway too: the bucket is in the same project.
+- **Railway volume backups** (scheduled snapshots of the whole volume) need a Pro plan.
 - Each node also writes fnn's own channel backups under `fiber/backups`.
 
 ## If the volume is lost
 The container will **refuse to start** rather than unpack the bundle in `deploy/`, because that
 bundle holds channel state from the first deploy. To recover:
 1. Set `EVENLANE_PAYMENTS_FROZEN=1` so the hub refuses new payments (503 `PAYMENTS_PAUSED`).
-2. Restore the newest backup into `/data/fiber` (Railway volume backup, or the newest
-   `/data/backups/fiber-*.tgz`).
+2. Restore the newest backup into `/data/fiber`: the newest `/data/backups/fiber-*.tgz`, or, if
+   the volume is gone, the newest `fiber/*.tgz.enc` from the bucket, decrypted with
+   `EVENLANE_NODES_BUNDLE_KEY=<EVENLANE_BACKUP_KEY> node scripts/node-bundle.mjs decrypt <in.enc> <out.tgz>`.
+   Both nodes are in one archive, taken while both were stopped, so their channel state matches
+   each other; payments made after that boot are missing from it (both sides are the hub's own
+   nodes, so nobody else can punish the older state, but the balances will be behind the hub's
+   records).
 3. Start the service and check both nodes with `list_channels`: the channel balances must match
    the last settled payments in the hub.
 4. Clear `EVENLANE_PAYMENTS_FROZEN`.
