@@ -374,10 +374,12 @@ input.mono { font-size: 15px; letter-spacing: 0.06em; }
 .menu-btn { position: relative; z-index: 70; }
 
 /* ================= page transitions & reveal ================= */
-.page-enter { animation: pageIn .38s cubic-bezier(.2, .8, .2, 1) both; }
-@keyframes pageIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-.reveal { animation: riseIn .6s cubic-bezier(.2, .8, .2, 1) both; }
-@keyframes riseIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+/* Fill mode "backwards", not "both": a transform left on <main> after the animation would make it
+   the containing block for position: fixed children, and the pay sheets would open off-screen. */
+.page-enter { animation: pageIn .38s cubic-bezier(.2, .8, .2, 1) backwards; }
+@keyframes pageIn { from { opacity: 0; transform: translateY(10px); } }
+.reveal { animation: riseIn .6s cubic-bezier(.2, .8, .2, 1) backwards; }
+@keyframes riseIn { from { opacity: 0; transform: translateY(16px); } }
 @media (prefers-reduced-motion: reduce) { .page-enter, .reveal { animation: none; } .menu-panel, .menu-backdrop { transition: none; } }
 
 /* ================= marketing ================= */
