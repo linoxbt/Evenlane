@@ -295,7 +295,7 @@ input.mono { font-size: 15px; letter-spacing: 0.06em; }
 .invite-who { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; font-size: 14px; }
 
 /* ---------- pay sheet ---------- */
-.sheet-backdrop { position: fixed; inset: 0; background: rgba(16, 30, 18, 0.45); display: flex; align-items: flex-end; justify-content: center; z-index: 10; animation: fade 0.15s ease-out; }
+.sheet-backdrop { position: fixed; inset: 0; background: rgba(16, 30, 18, 0.45); display: flex; align-items: flex-end; justify-content: center; z-index: 45; animation: fade 0.15s ease-out; }
 .sheet { width: 100%; max-width: 560px; background: var(--card); border-radius: 28px 28px 0 0; padding: 10px 20px calc(26px + env(safe-area-inset-bottom)); max-height: 92vh; overflow: auto; animation: up 0.22s ease-out; }
 .sheet-grip { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 12px; }
 @media (min-width: 640px) { .sheet-backdrop { align-items: center; } .sheet { border-radius: 28px; } }
