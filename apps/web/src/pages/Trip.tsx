@@ -293,7 +293,10 @@ function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripV
       }
     } else {
       if (sharing.length === 0) return setError("Pick at least one person to share this receipt.");
-      if (excluded.size > 0) participants = sharing.map((m) => m.id);
+      // Send the list whenever it is narrower than the whole tab: a guest on the hosted demo sees
+      // only themselves and the organizer, so "everyone ticked" there still means just those two.
+      const active = view.members.filter((m) => !m.leftAt).length;
+      if (excluded.size > 0 || sharing.length !== active) participants = sharing.map((m) => m.id);
     }
     setBusy(true);
     try {
