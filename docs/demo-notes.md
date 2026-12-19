@@ -117,3 +117,16 @@ The same two nodes and channel now run inside the hosted container (`EVENLANE_RU
 - `docker-compose.yml` was removed. No fnn image was verified for v0.10.1, so the supported way to run nodes is `scripts/start-nodes.sh` with a locally built `fnn` (SPEC §17 allows this).
 - Two-way debts are offset automatically (`ObligationsOffset` event), so the Pay button charges the same amount the netted summary shows.
 - `npm audit --omit=dev` reports no vulnerabilities. The remaining advisories come from `@ckb-ccc/core`, a dev dependency used only by `scripts/gen-node-keys.ts` and `scripts/balances.ts`; it is not in the container image.
+
+## Nodes moved to their own service (19 Dec 2026)
+
+The two hosted nodes now run in a separate Railway service, `fiber-nodes`, and the hub reaches
+their RPC over the private network with a biscuit token. The node state was handed over once
+(`scripts/fiber-transfer.mjs`): the hub stopped its nodes, the nodes service received the state,
+backed it up and started the same two nodes (same keys, same 2000 CKB channel), and the hub renamed
+its copy so it can never start them again.
+
+- First payment after the move: 1 CKB, `0xbcdb3b6fb3ef25542e00e87c5e3cfeed69a3d837e61a532e4d5e95af19f6e2c0`,
+  `succeeded` in 2.2 s. Its proof page shows the payment secret hashing to the payment hash.
+- The hub was redeployed twice afterwards; the nodes kept running (one node start in the logs, at
+  the move).
