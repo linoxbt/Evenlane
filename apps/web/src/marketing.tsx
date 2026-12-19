@@ -311,8 +311,8 @@ export const FAQ: [string, string][] = [
   ["Is this real money?", "Evenlane runs on CKB testnet. The payments are real Fiber payments over a real payment channel, but testnet CKB has no market value."],
   ["How does a share get paid?", "When you tap Pay, the creditor's Fiber node issues an invoice for exactly your share, Evenlane checks it, and your node pays it over a payment channel. The share is marked paid once the paying node confirms success."],
   ["What if the connection drops while paying?", "The payment stays pending and Evenlane keeps checking with the node that sent it. You can't pay the same share again until that node gives an answer, so it is never paid twice."],
-  ["Who holds the money?", "Evenlane never pools money. In this hosted version the server drives two Fiber nodes on your behalf: the organizer is paid on one and guests pay from the other. In a full deployment each person would use their own node or wallet."],
-  ["Can guests pay each other?", "Not on the hosted version yet: guests all pay from the same node. So on this demo a guest splits receipts only with the organizer, and the organizer settles with everyone. A full deployment gives each person their own node."],
+  ["Who holds the money?", "It depends on whether you bring a Fiber node. If you connect your own node in a tab, you're paid straight to it and Evenlane never holds that money. If you don't, this hosted version pays you through two shared nodes the server runs: the organizer is paid on one and guests pay from the other, so the server holds those funds."],
+  ["Can guests pay each other?", "Yes, when the guest being paid has connected their own Fiber node: the other guest pays their invoice from their own node. Guests on the shared nodes all pay from the same node, so they split receipts only with the organizer or with members who have a node."],
   ["What does it cost?", "Nothing to use. A direct channel payment has no routing fee."],
   ["Is the code open?", "Yes. The full source, tests and deployment files are on GitHub."],
 ];

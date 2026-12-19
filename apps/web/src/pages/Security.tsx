@@ -4,7 +4,7 @@ import { CtaBand, PageHero, SafetyGrid, SectionHead } from "../marketing.tsx";
 export default function Security() {
   const limits: [string, string][] = [
     ["Testnet only", "Evenlane runs on CKB testnet. Payments are real Fiber payments, but testnet CKB has no market value."],
-    ["Two shared nodes", "In this hosted version the server drives two Fiber nodes: the organizer is paid on one and guests pay from the other. In a full deployment each person would bring their own node or wallet."],
+    ["Your node or ours", "Connect your own Fiber node and you're paid straight to it: Evenlane only checks the payment's secret and never holds the money. Without one, the server pays you through two shared Fiber nodes it runs, kept in a separate service whose RPC needs a signed token."],
     ["Payment cap", "Each payment is capped at 20 CKB on the hosted version."],
     ["Lost phone, lost key", "Your access to a tab is a key on your phone. If you lose it, ask someone in the tab for the link and join again."],
   ];

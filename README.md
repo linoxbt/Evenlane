@@ -103,7 +103,9 @@ All settings are environment variables; see [.env.example](.env.example).
 | `RATE_LIMIT_PER_MIN` | `300` | requests per minute per IP; creating, joining and paying get a tenth of that |
 | `EVENLANE_MAX_PAYMENT_MINOR` | `100000000000` (1000 CKB) | largest single payment the hub will send |
 | `EVENLANE_AUTO_BIND` | none | `organizer`: each tab's organizer is paid on the payee node and every guest pays from the payer node (hosted demo) |
-| `EVENLANE_RUN_NODES` | none | `1`: the container also runs the two demo fnn nodes, unpacked once from `deploy/nodes.bundle.enc` with `EVENLANE_NODES_BUNDLE_KEY` |
+| `EVENLANE_RUN_NODES` | none | `1`: the container also runs the two demo fnn nodes (single-container setup) |
+| `EVENLANE_ROLE` | none | `nodes`: run only the two fnn nodes and a health endpoint (the separate nodes service; see [docs/operations.md](docs/operations.md)) |
+| `EVENLANE_PAYER_BISCUIT`, `EVENLANE_PAYEE_BISCUIT` | none | Biscuit token sent to each node's RPC when it requires auth |
 | `EVENLANE_PAYER_RPC_URL`, `EVENLANE_PAYEE_RPC_URL` | none | live: the two nodes' RPC URLs (server only, never sent to the browser) |
 | `EVENLANE_PAYER_BISCUIT`, `EVENLANE_PAYEE_BISCUIT` | none | live: RPC auth tokens, if the nodes require them |
 | `EVENLANE_MEMBER_NODE_MAP`, `EVENLANE_MEMBER_NODE_MAP_FILE` | none | live: which member uses which node (`memberId:payer,memberId:payee`) |
@@ -124,7 +126,7 @@ DATABASE_PATH=./data/evenlane.sqlite npx tsx scripts/resolve-payment.ts <payment
 
 ## Deploy
 
-`Dockerfile` builds the web app in one stage and runs the hub in a second stage with production dependencies only. The container starts as root just long enough to give the database volume to the `node` user, then drops privileges; it refuses to run the hub as root if it cannot. `railway.json` uses that Dockerfile and checks `/api/health`. With `EVENLANE_RUN_NODES=1` the image also runs both fnn v0.10.1 nodes under a small supervisor (`scripts/supervise-live.sh`): if a node or the hub exits, the container exits and Railway restarts it. The hub shuts down cleanly on `SIGTERM`: it stops taking requests, lets payments in progress record their result (up to 10 s), then closes the database.
+`Dockerfile` builds the web app in one stage and runs the hub in a second stage with production dependencies only. The container starts as root just long enough to give the database volume to the `node` user, then drops privileges; it refuses to run the hub as root if it cannot. `railway.json` uses that Dockerfile and checks `/api/health`. The hosted setup runs the image twice: the hub, and a `fiber-nodes` service (`EVENLANE_ROLE=nodes`) that runs both fnn v0.10.1 nodes under a small supervisor (`scripts/supervise-live.sh`) with RPC on the private network behind biscuit auth, so deploying the hub never restarts the nodes. `EVENLANE_RUN_NODES=1` still runs everything in one container. The hub shuts down cleanly on `SIGTERM`: it stops taking requests, lets payments in progress record their result (up to 10 s), then closes the database.
 
 ## Layout
 

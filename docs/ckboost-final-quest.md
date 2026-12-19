@@ -20,15 +20,17 @@ Live app: https://evenlane.netlify.app (API and two Fiber testnet nodes on Railw
 5. Tap **Proof** next to the payment. The proof page checks in your browser that sha256 of the payment secret equals the payment hash. Example: https://evenlane.netlify.app/proof/0x5be6305daf220c7bf43a92e0af7a446ce69fcd8d8c6e609bd94bf99234c8c654
 6. **Network** in the menu lists the latest real payments.
 
-Limits on the hosted demo: the tab's organizer is paid on one node and every guest pays from the other, so guests split with the organizer (not with each other). 20 CKB per payment, 60 CKB per tab per day.
+Limits on the hosted demo: members without their own node share two hub-run nodes, so they split with the organizer (or with members who connected a node). 20 CKB per payment, 60 CKB per tab per day.
+
+Optional, for testers who run their own Fiber node (fnn) with a channel to each other: tap **Your Fiber node** in the tab and paste your node's public key. You are then paid straight to your node: the app shows the `new_invoice` call to run, the payer pays it from their own node with `send_payment`, and the payment secret is pasted back. Evenlane never holds that money.
 
 ## 4. What works now and what comes next
-**Works today (all live on testnet):** tabs with invite links and no login; equal and exact splits; netted balances; one-tap payment of each share as a real Fiber payment (fnn v0.10.1, two nodes, a 2000 CKB channel); payment proof from the payee node's own secret, checked in the browser; rebalancing of the channel back to the paying node; boot-time backups of channel state, a restore guard and a payment pause switch; spending caps and rate limits; 63 automated tests and CI.
+**Works today (all live on testnet):** tabs with invite links and no login; equal and exact splits; netted balances; one-tap payment of each share as a real Fiber payment (fnn v0.10.1, two nodes, a 2000 CKB channel); payment proof from the payee node's own secret, checked in the browser; rebalancing of the channel back to the paying node; boot-time backups of channel state, a restore guard and a payment pause switch; spending caps and rate limits; node-to-node payments for members who connect their own Fiber node (tested live between two independent nodes); the shared nodes running in their own service behind signed-token RPC auth, so app deploys don't restart them; 71 automated tests and CI.
 
-**Not mocked, but limited:** both Fiber nodes on the hosted demo belong to the hub, so it holds the funds (custodial) and guests can only pay the organizer. That is fine for a testnet demo and not acceptable for mainnet.
+**Not mocked, but limited:** members without their own node share two hub-run nodes, so for them the hub holds the funds (custodial) and they can only pay the organizer or members with a node. Connecting your own node today means running fnn and its RPC calls by hand.
 
 **Next:**
-1. Members connect their own Fiber node (or wallet with a node), so each person pays from their own channel and Evenlane only coordinates; the proof page then proves money moved between people.
-2. Run the Fiber nodes as their own service, so app deploys don't restart them, and off-site volume backups.
+1. A browser or mobile Fiber wallet, so node-to-node payments need no command line and become the default.
+2. Off-site backups of channel state (scheduled volume backups need a paid Railway plan).
 3. A new demo video with the current landing page.
 4. Validate with real groups: [YOUR USER TESTING SINCE QUEST 2, or "we have not run user tests yet; that is the first step"].

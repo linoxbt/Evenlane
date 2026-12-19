@@ -55,7 +55,7 @@ Groups who settle up with each other again and again: flatmates, friends on a tr
 
 There is no simulated payment mode in the product: the hub only starts with two Fiber node RPC addresses. The automated tests use an in-memory fake of the same interface, kept under `packages/fiber-port/test/`.
 
-**Tests:** `npm test` runs 57 tests (CI runs them on every push) with no network access: the money rules and offsets, the live Fiber adapter against a stubbed node (invoice fields, timeouts, rejected payments, error text never leaking node URLs), HTTP flows, replay, concurrent and retried payments, the sweeper, rate limits and security headers.
+**Tests:** `npm test` runs 71 tests (CI runs them on every push) with no network access: the money rules and offsets, the live Fiber adapter against a stubbed node (invoice fields, timeouts, rejected payments, error text never leaking node URLs), HTTP flows, replay, concurrent and retried payments, the sweeper, rate limits and security headers.
 
 **Hardening:** security headers and a strict Content Security Policy, per-IP rate limits (tighter on create, join and pay; counted per client address as reported by the proxy, e.g. Railway's `X-Real-IP`, so forged headers are ignored), input caps (u128 amounts, 50 members, 500 receipts per tab), unprivileged container user, clean shutdown on `SIGTERM`.
 
@@ -64,12 +64,15 @@ There is no simulated payment mode in the product: the hub only starts with two 
 Fully working:
 - Create and join tabs (share link), equal splits (all or some members) and exact splits, automatic offsets, the netted summary, paying a share, the payment history, leaving a tab once your shares are settled.
 - **Live Fiber payments on CKB testnet.** Two fnn v0.10.1 nodes, a 2000 CKB channel (funding tx `0x0615a108…8925`), and four real payments, all `Success` on the payer node: three of 333333333 shannons (`0xb0681bab…df81`, `0x3129f676…31c6`, `0xe8299a3c…b9a1`) and one of 183333333 shannons after an automatic offset (`0xe91eac45…a912`, the one in the video). Details: [docs/demo-notes.md](docs/demo-notes.md).
+- **Node-to-node payments (no custody).** A member can connect their own Fiber node. They are then paid straight to it: they post an invoice their node signed, the other person pays it from their own node, and either side submits the payment secret, which the hub checks against the payment hash. Evenlane never holds that money. Tested live on testnet between two independent nodes (`0x0f3ca218…6db3`).
+- **Payment proof.** The payee's node creates each payment's secret, and `/proof/<hash>` lets anyone check in their browser that the secret hashes to the payment hash.
+- **Operations.** The two shared Fiber nodes run in their own Railway service, so deploying the app doesn't restart them; their RPC is reachable only on the private network and requires a signed token. Channel state is backed up on every node start, a restore guard stops a node from starting on stale state, payments can be paused, and the channel rebalances itself back toward the paying node.
 
 Simulated or simplified, stated plainly:
-- **The hosted URL runs two shared demo nodes.** Guests all pay from one node and organizers are all paid on the other, so guests can't pay each other there. The hosted hub therefore lets a guest split a receipt only with the organizer (`GUEST_TO_GUEST` otherwise), and the organizer settles with everyone.
+- **Members without their own node use two shared demo nodes.** Their guests all pay from one node and organizers are all paid on the other, so for them the hub holds the money (custodial) and a guest can split only with the organizer or with a member who has connected a node (`GUEST_TO_GUEST` otherwise).
 - **Spending limits on the public demo,** so one visitor can't empty the shared channel: 20 CKB per payment, 60 CKB per tab per day, 500 CKB across the hub per day, and 20 payments per hour per client address.
-- **Both Fiber nodes run in the same container as the hub, and the hub holds RPC access to both.** In the demo the hub can tell the payer's node to pay. That is a demo topology, not the product: in production each member's own node or wallet signs and the hub only asks.
-- **Members are bound to nodes automatically on the hosted demo** (`EVENLANE_AUTO_BIND=organizer`), or by the operator (`EVENLANE_MEMBER_NODE_MAP`). Per-member nodes are the next step; the hosted demo does not take a member's own Fiber key.
+- **The hub holds RPC access to both shared nodes** (in their own service, behind a signed token), so for members on the shared nodes it can tell the payer's node to pay. Node-to-node mode removes that for members who connect their own node.
+- **Running your own node is manual today.** The app shows the exact `new_invoice` and `send_payment` calls to run on your node and where to paste the payment secret; there is no browser wallet yet, and payer and payee need a channel route between them.
 - No accounts: a member's access is a token stored on their device. Losing it means joining again.
 - One trip uses one asset (testnet CKB). After offsets, each remaining share is paid on its own, not as a single net payment per person.
 - One hub process with one SQLite file. Fine for a demo; a larger deployment would need a shared database.
@@ -79,7 +82,7 @@ Simulated or simplified, stated plainly:
 Roadmap:
 1. Pay a whole net balance in one Fiber payment.
 2. Multi-hop routing through public Fiber nodes, so each member needs one channel, not one per friend.
-3. Member-held keys: a browser or mobile Fiber node or wallet signs, and the hub never holds node credentials.
+3. A browser or mobile Fiber wallet, so node-to-node mode needs no command line and becomes the default.
 4. Stablecoin tabs (RUSD on Fiber) so amounts don't move with the CKB price.
 5. Recurring tabs (rent, subscriptions) and an agent/MCP interface.
 
