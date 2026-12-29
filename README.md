@@ -370,11 +370,9 @@ All settings are environment variables; [.env.example](.env.example) lists every
   deploying the hub never restarts the nodes. The image checks the fnn binary's SHA-256 before installing it.
 - **Alerts.** A stuck payment (30 minutes unresolved), an overpayment, a late success and a failed rebalance
   are logged as `NEEDS OPERATOR` and sent to `EVENLANE_ALERT_WEBHOOK_URL`, at most once an hour each.
-  To route them to Slack: add an incoming webhook for a channel in your Slack workspace, set its URL as
-  `EVENLANE_ALERT_WEBHOOK_URL` on the hub, and check delivery:
-  ```bash
-  curl -X POST -H "authorization: Bearer $EVENLANE_OPS_TOKEN" https://evenlane-production.up.railway.app/api/ops/alert-test
-  ```
+  To send them to Slack, follow [Sending alerts to Slack](docs/operations.md#sending-alerts-to-slack):
+  create an incoming webhook, set it as `EVENLANE_ALERT_WEBHOOK_URL` on the hub, and check delivery with
+  `POST /api/ops/alert-test`.
 - **Stuck payments.** A flagged payment stays locked, because money may have moved. Read `get_payment` on the
   paying node, then record the answer:
   ```bash

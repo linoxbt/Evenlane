@@ -115,3 +115,25 @@ Two copies of one node's channel state must never both run, so the state moves e
 5. Once the nodes service is confirmed healthy, set `EVENLANE_PURGE_RETIRED_NODES=1` on the hub for
    one boot to delete the retired copy (it holds the node keys), and remove `EVENLANE_EXPORT_FIBER`,
    `EVENLANE_TRANSFER_TOKEN` and `EVENLANE_NODES_BUNDLE_KEY` from the hub.
+
+## Sending alerts to Slack
+
+The hub posts alerts on its own through a Slack incoming webhook. Set it up once:
+
+1. Open [api.slack.com/apps](https://api.slack.com/apps?new_app=1), choose **From scratch**, name the app
+   `Evenlane alerts`, pick your workspace and click **Create App**.
+2. In the app's left menu, open **Incoming Webhooks** and switch **Activate Incoming Webhooks** on.
+3. Click **Add New Webhook** (Slack may name it *Add New Webhook to Workspace*), choose the channel for alerts and click **Allow**.
+4. Copy the **Webhook URL** (`https://hooks.slack.com/services/…`). Treat it as a secret: anyone with it
+   can post to the channel. Slack's guide: [Sending messages using incoming webhooks](https://api.slack.com/messaging/webhooks).
+5. In [Railway](https://railway.com/dashboard), open the project, then the **evenlane** (hub) service, then
+   **Variables**, and click **New Variable**. Name: `EVENLANE_ALERT_WEBHOOK_URL`. Value: the webhook URL.
+6. Click **Deploy** on the banner Railway shows, to apply the change. The hub restarts in about a minute; the
+   nodes service is not touched.
+7. Check delivery (the token is the hub's `EVENLANE_OPS_TOKEN` variable):
+   ```bash
+   curl -X POST -H "authorization: Bearer $EVENLANE_OPS_TOKEN" https://evenlane-production.up.railway.app/api/ops/alert-test
+   ```
+   `{"configured":true,"delivered":true,"status":200}` means the test message is in the channel.
+
+Discord works the same way: a channel's **Integrations → Webhooks → New Webhook** URL in the same variable.
