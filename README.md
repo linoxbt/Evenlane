@@ -1,59 +1,122 @@
-# Evenlane
+<p align="center">
+  <img src="docs/assets/mark.svg" width="88" alt="Evenlane" />
+</p>
 
-**Split the bill. Settle each share over Fiber.**
+<h1 align="center">Evenlane</h1>
 
-Evenlane is a group tab. One person pays the merchant and adds the receipt. Evenlane splits it exactly (to the shannon, never with floating point), nets who owes whom, and each person pays their share as a real payment over the [Fiber Network](https://github.com/nervosnetwork/fiber) on CKB, all at once or in parts.
+<p align="center">
+  <strong>A shared tab where every share settles over Fiber.</strong><br/>
+  One person pays. Everyone else pays them back in about two seconds, on a payment channel.
+</p>
 
-Each tab picks how it settles when it is started:
+<p align="center">
+  <a href="https://github.com/linoxbt/evenlane/actions/workflows/ci.yml"><img src="https://github.com/linoxbt/evenlane/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/CKB-testnet-3cc68a" alt="CKB testnet" />
+  <img src="https://img.shields.io/badge/Fiber-fnn%200.10.1-b8ec7c" alt="Fiber fnn 0.10.1" />
+  <img src="https://img.shields.io/badge/tests-88%20passing-173d1f" alt="88 tests passing" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-c9d1e0" alt="MIT license" /></a>
+</p>
 
-- **Own nodes (non-custodial).** Everyone is paid on their own Fiber node and pays from it. The person owed posts an invoice from their node; the person who owes pays it from theirs and hands in the payment secret. Evenlane only checks the invoice (signed by the right node, right network, no more than what is left) and the secret, and never holds the money. Anyone can owe anyone.
-- **Hub nodes (no setup).** The hosted demo's two testnet nodes do the paying: the organizer is paid on one and guests pay from the other. Here the hub holds those funds, so guests split receipts with the organizer only.
+<p align="center">
+  <a href="https://evenlane.netlify.app">Live app</a> ·
+  <a href="docs/testnet-evidence.md">Testnet evidence</a> ·
+  <a href="docs/live-checks.md">Live checks</a> ·
+  <a href="docs/evenlane-demo.mp4">Demo video</a> ·
+  <a href="docs/operations.md">Operations</a>
+</p>
 
-Built for *Show Me the Use Case: Fiber Network Product Hackathon* (CKB testnet).
+---
 
-- App (**live** Fiber testnet payments, no login): https://evenlane.netlify.app
-- API and the two Fiber nodes: https://evenlane-production.up.railway.app (Railway; also serves the same app)
-- Product rationale: [docs/pmf.md](docs/pmf.md)
-- Submission write-up: [SUBMISSION.md](SUBMISSION.md)
-- Build contract: [docs/SPEC.md](docs/SPEC.md)
-- Live testnet run log: [docs/demo-notes.md](docs/demo-notes.md)
+Evenlane is a group tab for trips, dinners and shared costs. One person pays the merchant and adds
+the receipt. Evenlane splits it exactly, to the shannon, cancels out debts that run both ways, and
+each person settles their share as a real payment over the
+[Fiber Network](https://github.com/nervosnetwork/fiber), CKB's payment-channel network: all at once
+or in parts, with a public proof for every payment.
 
-## How it works
+Built for **Show Me the Use Case: Fiber Network Product Hackathon** (CKB testnet).
 
-```
- browser (React)  ──HTTP──▶  hub (Fastify)  ──JSON-RPC──▶  payee fnn node: new_invoice
-                              │ ledger (pure)               payer fnn node: parse_invoice, send_payment, get_payment
-                              │ SQLite event log                     │
-                              ▼                                      └── Fiber channel ──▶ payee node
-                         tab, obligations, payments
-```
+## Contents
 
-1. **Ledger** (`packages/ledger`): equal split by largest remainder (optionally among a subset of members), exact split validation, obligations toward the payer, pairwise netting, automatic offsets (when two people owe each other, the smaller debt cancels against the larger), settlement. Pure functions; all amounts are integer strings of minor units.
-2. **Hub** (`apps/hub`): HTTP API over an append-only event log. Every write is one SQLite transaction that appends events and updates the projection; a test rebuilds the projection from events and checks it matches. Recording the node's answer about a payment twice changes nothing, and the database allows only one pending payment per share.
-3. **FiberPort** (`packages/fiber-port`): the only Fiber boundary. It drives two fnn v0.10.1 nodes over JSON-RPC; there is no simulated mode (the tests use an in-memory fake that lives under `packages/fiber-port/test/`). Pay in a hub-nodes tab = `new_invoice` on the payee node (which makes the payment secret) → `parse_invoice` amount check on the payer node → `send_payment` → poll `get_payment` until `Success`; the secret the payer node learns is stored only if it hashes to the payment hash, and `/proof/<hash>` lets anyone check it in the browser. In an own-nodes tab the hub only runs `parse_invoice` on the invoice a member posts and checks the secret they hand in. If the outcome is unclear (a timeout, a dropped connection) the payment stays pending and is checked again, always on the node that sent it. It is only marked failed when that same node confirms nothing was sent, so a retry can never pay twice. "Never sent" is re-checked for a day afterwards, and a late success is still recorded. Pay also carries the amount the person confirmed, and the hub refuses to charge a different one.
-4. **Web** (`apps/web`): one-column, phone-first UI. Create a tab (hub nodes or own nodes), share the `/j/<code>` link or the code, add receipts (split equally among chosen people, or exact amounts), see the netted summary, pay a share in full or in parts, watch the invoice → hash → settled, and open the proof. Settle up walks through every share you owe. Members with nothing open can leave a tab.
-5. **Alerts** (`apps/hub/src/alerts.ts`): a payment unresolved for 30 minutes (including one the node keeps reporting in flight), a payment that paid more than was left, a late success and a failed rebalance are logged as `NEEDS OPERATOR` and, with `EVENLANE_ALERT_WEBHOOK_URL`, POSTed to a webhook (Slack- and Discord-compatible JSON). `GET /api/ops/attention` lists stuck and overpaid payments for the operator.
+- [The problem](#the-problem)
+- [What Evenlane does](#what-evenlane-does)
+- [Proven on CKB testnet](#proven-on-ckb-testnet)
+- [Quick start](#quick-start)
+- [How it works](#how-it-works)
+- [Security model](#security-model)
+- [Results](#results)
+- [Running your own nodes](#running-your-own-nodes)
+- [The web app](#the-web-app)
+- [API reference](#api-reference)
+- [Configuration](#configuration)
+- [Operations](#operations)
+- [Development](#development)
+- [Verification status](#verification-status)
+- [Hackathon requirements](#hackathon-requirements)
+- [Documentation](#documentation)
+- [License](#license)
 
-## Pages
+## The problem
 
-Each page is its own module (`apps/web/src/pages/`) and its own bundle chunk, loaded only when visited.
+Splitting a shared bill is easy to calculate and annoying to finish. The maths takes seconds; the
+paying back takes days. Somebody fronts the dinner, the taxi and the apartment, keeps a note, and
+then chases five people across three payment apps, each with its own fees, limits and countries.
+Small amounts are the worst: a bank transfer for 3.33 is not worth anyone's time, so it never
+happens, and the person who paid quietly absorbs it.
 
-| Path | Page |
-|---|---|
-| `/` | Landing page (marketing only) |
-| `/new` | Start a tab |
-| `/join` | Join with a code |
-| `/j/:code` | Join from an invite link |
-| `/t/:tripId` | The tab: balances, receipts, shares, pay, payments |
-| `/proof/:hash` | Public proof of one payment, checked in the browser |
-| `/app` | Your tabs on this device |
-| `/how-it-works`, `/fiber`, `/security`, `/network`, `/faq` | Information pages (in the menu) |
+The usual fix is an IOU app, which records the debt but does not move the money. Evenlane closes
+the loop: the share is computed and paid in the same place, in seconds, for no fee, with a receipt
+anyone can check. Fiber makes that possible, because a payment on an open channel costs nothing on
+chain and settles as fast as two nodes can talk.
 
-No login: you join a tab through its link or code, and your device keeps a private token for that tab (the hub stores only its SHA-256).
+## What Evenlane does
 
-## Run it
+| Capability | What it means |
+| --- | --- |
+| **Exact splits** | Amounts are integers in shannons (10⁻⁸ CKB), never floating point. An equal split uses the largest-remainder method, so the shares always add up to the receipt. Exact splits must add up to the total. |
+| **Netting and offsets** | When two people owe each other, the smaller debt cancels against the larger, so Pay always charges what the netted summary shows. |
+| **Settlement over Fiber** | Each share is paid as a Fiber payment on CKB testnet, in about two seconds, with no routing fee on the direct channel. |
+| **Two ways to settle** | *Own nodes:* each person is paid on their own Fiber node and pays from it; Evenlane only checks the invoice and the payment secret and never holds money. *Hub nodes:* no setup; the demo's two nodes pay on everyone's behalf. |
+| **Partial payments** | A share can be paid in parts. The rest stays open, and the app shows "0.4 paid, 0.6 left". |
+| **Public proof** | Every payment has a page at `/proof/<hash>` that checks, in your browser, that SHA-256 of the payment secret equals the payment hash. Only the paid node can produce that secret. |
+| **Never pays twice** | An unclear outcome (a timeout, a dropped connection) leaves the payment pending and is checked again on the node that sent it. It is marked failed only when that node confirms nothing was sent. |
+| **Operator alerts** | A stuck payment, an overpayment, a late success or a failed rebalance is logged and sent to Slack or Discord. |
+| **Spending limits** | The hosted demo caps each payment, each tab per day and the whole hub per day, and tells people how much they can pay now. |
+| **No account** | Join with a link or a code. Your device keeps a private token for the tab; the hub stores only its SHA-256. |
 
-Node 22.13+. The hub needs two running Fiber nodes (see *Live Fiber on testnet* below); it refuses to start without their RPC addresses. `npm test` needs no node.
+## Proven on CKB testnet
+
+Everything below happened on CKB testnet with fnn v0.10.1, and every identifier is listed in
+[docs/testnet-evidence.md](docs/testnet-evidence.md), written by `npm run evidence` from the live hub
+and from CKB testnet itself.
+
+| Step | Evidence |
+| --- | --- |
+| Two nodes funded from the faucet, 10,000 CKB each | [`0x5243e5c7…`](https://testnet.explorer.nervos.org/transaction/0x5243e5c76eeaa3dbf09742f36e5efb5541bce1d6629a1e324e3a1cb43799b9cb) |
+| A 2,000 CKB channel opened between them, committed in block 23,427,449 | [`0x0615a108…`](https://testnet.explorer.nervos.org/transaction/0x0615a10877a1ff73b052249349464808426d1c3becccdedcb8695444c9018925) |
+| First live share: Bao pays Ada 3.33333333 CKB for dinner (18 Dec) | `0xb0681bab…df81`, secret checks |
+| The same flow from the web app on three phones, recorded in the demo video | `0x3129f676…31c6`, secret checks |
+| A two-way debt offset first, then only the 1.83333333 CKB difference paid | `0xe91eac45…a912`, secret checks |
+| Own-node mode: the invoice from the payee's node, the secret handed in by the payer and checked by the hub | [`0x0f3ca218…`](https://evenlane.netlify.app/proof/0x0f3ca21883a3acb6b4da1c6e1cbf13b3afe3c0ffc0c03598f7485ba9ec1c6db3) |
+| A 1.5 CKB share paid in two parts through the API (1 + 0.5 CKB, 2.3 s and 2.1 s) | [`0x829de1b5…`](https://evenlane.netlify.app/proof/0x829de1b5601f232ff498b1ed24c01f84ed16fd4cf71459410581218495537e0e) · [`0x1ac3b636…`](https://evenlane.netlify.app/proof/0x1ac3b6360706f861ca50516598623b34fb26aca990cbf7ff59a33f3b5c7e0a9e) |
+| 0.4 CKB of a 1 CKB share paid from the pay sheet on a phone (2.9 s), proof verified in the browser | [`0x3ccf0bb4…`](https://evenlane.netlify.app/proof/0x3ccf0bb4174dc8983ed0de7340a39baa53733a8045780cf89c6bb169341fc91d) |
+| The nodes moved to their own service and restarted; payments carried on | [`0xc5981b1a…`](https://evenlane.netlify.app/proof/0xc5981b1a8620beb6ca866bab92fe14bb776e8e2a50ff7cd5ddf852cb44fbec97) |
+
+In total, 22 payments have settled: 18 through the hosted hub and 4 in the first local run. All
+paid no fee. 19 carry a payment secret, and for each one SHA-256 of the secret equals the payment
+hash; the other three were made before secrets were recorded. No payment has failed after sending,
+and none is pending. Amounts were deliberately small: testnet CKB, 0.4 to 3.33 CKB a payment.
+
+![A share paid in part on a phone](docs/screens/pay-sheet.png)
+
+## Quick start
+
+### Try it in the browser
+
+Open <https://evenlane.netlify.app>, start a tab, and send the link to a second phone (or a second
+browser window). Add a receipt on one, then tap **Settle up** on the other. The payment is real: it
+crosses a Fiber channel on CKB testnet, and the proof link checks its secret in your browser.
+
+### Run the tests
 
 ```bash
 npm install
@@ -63,15 +126,153 @@ npm install
 npm test
 ```
 
+88 tests across the money rules, the Fiber adapter, the payment engine, the HTTP API, own-node
+settlement, partial payments, alerts and the node move. They need no Fiber node: a fake port in
+`packages/fiber-port/test/` stands in for one.
+
+### Run the live checks against the hosted app
+
 ```bash
-npm run build && npm start
+npm run live:api
 ```
 
-With `EVENLANE_PAYER_RPC_URL` and `EVENLANE_PAYEE_RPC_URL` set, open http://127.0.0.1:8787. For UI development run `npm run dev:hub` and `npm run dev:web` (Vite on :5173 proxies `/api`).
+```bash
+npm run live:phone
+```
 
-## Run it live on Fiber testnet
+The first pays a 1.5 CKB share in two parts through the API and checks both proofs; the second does
+a part payment from the pay sheet in a phone-sized browser (Playwright with Chromium) and saves
+screenshots to `docs/screens/`. Both make real testnet payments and append a row to
+[docs/live-checks.md](docs/live-checks.md). With `EVENLANE_OPS_TOKEN` set they archive their test
+tab afterwards.
 
-1. Build or download `fnn` v0.10.1 ([releases](https://github.com/nervosnetwork/fiber/releases)) and put it on your `PATH` (or pass `FNN=/path/to/fnn` below).
+### Regenerate the evidence
+
+```bash
+EVENLANE_OPS_TOKEN=<operator token> npm run evidence
+```
+
+## How it works
+
+### Architecture
+
+```mermaid
+flowchart LR
+  subgraph Phones
+    A["Organizer<br/>(paid the merchant)"]
+    G["Guests<br/>(owe a share)"]
+  end
+  WEB["Web app<br/>Netlify · React"]
+  HUB["Hub<br/>Railway · Fastify<br/>ledger · payment engine · alerts"]
+  DB[("SQLite<br/>append-only event log<br/>+ projection")]
+  subgraph NODES["fiber-nodes service (Railway)"]
+    NA["fnn a<br/>paying node"]
+    NB["fnn b<br/>receiving node"]
+  end
+  OWN["Members' own<br/>fnn nodes"]
+  CKB[("CKB testnet<br/>channel funding tx")]
+  S3[("Bucket<br/>encrypted node backups")]
+  SL["Slack / Discord<br/>operator alerts"]
+
+  A --> WEB
+  G --> WEB
+  WEB -- "HTTPS /api" --> HUB
+  HUB <--> DB
+  HUB -- "JSON-RPC + biscuit<br/>new_invoice · send_payment · get_payment" --> NA
+  HUB -- JSON-RPC --> NB
+  NA == "Fiber channel" ==> NB
+  NA -. funding .-> CKB
+  HUB -- "parse_invoice · check secret" --> OWN
+  OWN == "Fiber" ==> OWN
+  NODES -- "boot backup" --> S3
+  HUB -- webhook --> SL
+```
+
+| Component | Holds | Responsibility | Must never |
+| --- | --- | --- | --- |
+| Ledger (`packages/ledger`) | nothing | splits, obligations, netting, offsets, settling part or all of a share | use floating point, or settle more than is left |
+| Hub (`apps/hub`) | the event log, hashed member tokens, the nodes' RPC tokens | API, payment engine, sweeper, limits, alerts, operator routes | mark a payment succeeded without the paying node's `Success`, or send a second payment while one is unresolved |
+| Fiber port (`packages/fiber-port`) | the two nodes' RPC addresses | the only code that talks to fnn: invoices, payments, status, channel reads, rebalancing | expose node URLs or node error text to a browser |
+| Fiber nodes (`fiber-nodes` service) | node keys and channel state | pay and receive for hub-node tabs | start from old channel state, or run the same keys twice |
+| Web app (`apps/web`) | a private token per tab, on the device | the tab, receipts, pay sheet, proof page | hold node access or keys |
+| Members' own nodes | their own keys and funds | issue invoices and pay them, in own-node tabs | (outside Evenlane's control) |
+
+### Two ways to settle a tab
+
+| | Own nodes | Hub nodes |
+| --- | --- | --- |
+| Who holds the money | each member, on their own node | the hub's two nodes (custodial; testnet demo) |
+| Setup | each member connects their node's pubkey | none |
+| A payment | the person owed creates an invoice on their node; the person who owes pays it from theirs and hands in the secret | the hub creates the invoice on node b and pays it from node a |
+| What the hub checks | the invoice is signed by the connected node, on the right network, for no more than is left; SHA-256 of the secret equals the hash | the payer node's `get_payment` reports `Success`; the secret it learned hashes to the payment hash |
+| Who can owe whom | anyone | guests owe the organizer (one paying node) |
+
+### One payment, step by step (hub nodes)
+
+1. Bao taps **Pay**. The request carries the amount Bao confirmed; the hub refuses to charge a different one.
+2. The hub checks the limits, then the channel: ready, enough on the paying side.
+3. Node b creates the invoice (`new_invoice`), and so makes the payment secret. The hub records the payment as pending *before* anything is sent.
+4. Node a reads the invoice back (`parse_invoice`) and the hub checks amount and currency, then node a pays it (`send_payment`).
+5. The hub polls `get_payment` on node a until `Success`, stores the secret node a learned only if it hashes to the payment hash, and settles that part of the share.
+6. If the answer is unclear, the payment stays pending. The sweeper asks the same node again; after 30 minutes it alerts the operator and the share stays locked.
+
+### Money rules
+
+- All amounts are integer strings of shannons; parsing and display never use floating point.
+- An equal split among chosen people uses the largest remainder: 10 CKB over three is 3.33333334, 3.33333333, 3.33333333.
+- The payer's own share creates no debt. Debts between the same two people net to one.
+- A payment settles at most what is left on its share; a share is paid when nothing is left.
+
+## Security model
+
+### Invariants
+
+Each invariant is enforced in code and attacked by a named test.
+
+| ID | Invariant | Enforced by | Tests |
+| --- | --- | --- | --- |
+| I-1 | **Exact money.** Shares add up to the receipt; no floating point anywhere | `packages/ledger` | splitEqual sum equals total; display formatting and parsing never use floats |
+| I-2 | **Success only from the node.** A payment is succeeded only when the paying node says `Success` | `payments.ts` | audit #1, review H1 |
+| I-3 | **Never pays twice.** One pending payment per share (a database constraint); an unclear outcome blocks a retry | `store.ts`, `payments.ts` | audit #1, #2, #3; a retry does not send after an earlier attempt settles the share |
+| I-4 | **Checked on the node that sent it.** "Not found" counts only from that same node, after a grace period | `fiber-port`, `payments.ts` | review H1; audit #4 |
+| I-5 | **Charged what was confirmed.** Pay carries the amount the person saw; anything else is refused | `payments.ts` | review L3/L4 |
+| I-6 | **Never more than is left.** A part payment or an invoice can't exceed the open amount; an overpayment is recorded and alerted | `ledger`, `payments.ts` | settle takes part or all of what is left; audit #3b |
+| I-7 | **Proof is checkable.** The stored secret must hash to the payment hash, and the proof page re-checks it | `payments.ts`, `Proof.tsx` | a preimage that does not match the hash is not stored |
+| I-8 | **Own nodes stay non-custodial.** In an own-node tab the hub only checks invoices and secrets; a hub tab refuses member nodes; someone owed can't disconnect | `app.ts`, `payments.ts` | own-node tests in `direct.test.ts` |
+| I-9 | **Deterministic state.** Replaying the event log rebuilds the projection exactly | `store.ts` | replay rebuilds the projection exactly; replaying rebuilds direct payments exactly |
+| I-10 | **No secrets leave the server.** Node URLs and node error text never reach a browser; member tokens are stored hashed | `app.ts`, `fiber-port` | audit: node URLs never reach the client |
+| I-11 | **Bounded spending.** Per-payment, per-tab and hub-wide daily caps, and an hourly pay limit per client | `payments.ts`, `app.ts` | limits tests |
+| I-12 | **Node state moves once.** Retired only on a matching checksum; a node never starts from a stale copy | `fiber-transfer.mjs`, entrypoint | node state moves exactly once; a wrong checksum keeps it |
+
+### Trust assumptions
+
+These are stated, not hidden.
+
+- **Hub-node tabs are custodial.** The hub controls both nodes, so it could pay itself. That is fine for a
+  testnet demo and is why own-node tabs exist; it is not a design for real money.
+- **The payer's node reports honestly.** The hub settles on `get_payment`. A proof page shows a secret that
+  only the paid node could have made, but in a hub-node tab both nodes belong to the hub.
+- **In own-node tabs the hub trusts the secret, not the person.** A secret that hashes to the invoice's hash
+  proves the paid node released it, which it does only on payment.
+- **One database file.** The event log lives on one Railway volume. It can be rebuilt from events, but
+  there is no second copy of the database yet.
+- **Channel backups are taken at boot.** Payments after the last boot are not in the newest backup; see
+  [docs/operations.md](docs/operations.md).
+
+## Results
+
+| Check | Runs | Result |
+| --- | --- | --- |
+| Unit and integration tests (`npm test`) | every push, in CI | 88 / 88 pass |
+| Payments settled on testnet | 22 | 22 succeeded, 0 fees, 19 with a secret that checks |
+| Live API check (`npm run live:api`) | see [live checks](docs/live-checks.md) | two-part payment, both proofs check |
+| Live phone check (`npm run live:phone`) | see [live checks](docs/live-checks.md) | part payment from the pay sheet, proof verified in the browser, no page errors |
+| Payment time on the hosted app | every timed run | 2.1 to 2.9 s from request to settled |
+| Nodes restarted with a fresh encrypted backup | 2 restarts on 29 Dec (22:19, 23:28 UTC) | backup uploaded each time; payments worked after each |
+
+## Running your own nodes
+
+1. Build or download `fnn` v0.10.1 ([releases](https://github.com/nervosnetwork/fiber/releases)) and put it on your `PATH` (or pass `FNN=/path/to/fnn`).
 2. Create two node folders with keys and testnet config, and print their funding addresses. `FIBER_TESTNET_CONFIG` is `config/testnet/config.yml` from a fiber v0.10.1 checkout:
    ```bash
    FIBER_TESTNET_CONFIG=/path/to/fiber/config/testnet/config.yml npx tsx scripts/gen-node-keys.ts
@@ -84,82 +285,176 @@ With `EVENLANE_PAYER_RPC_URL` and `EVENLANE_PAYEE_RPC_URL` set, open http://127.
    ```bash
    FIBER_SECRET_KEY_PASSWORD=change-me ./scripts/start-nodes.sh
    ```
-5. Open a direct 2000 CKB channel from node a (payer) to node b (payee). Take node b's multiaddr from the "Started listening" line in `nodes/b/fnn.log`:
+5. Open a 2,000 CKB channel from node a to node b. Take node b's multiaddr from the "Started listening" line in `nodes/b/fnn.log`:
    ```bash
    EVENLANE_PAYEE_MULTIADDR=/ip4/127.0.0.1/tcp/8119/p2p/<id> npx tsx scripts/open-demo-channel.ts
    ```
-6. Start the hub live:
+6. Start the hub:
    ```bash
    EVENLANE_MEMBER_NODE_MAP_FILE=./data/node-map.txt npm start
    ```
-7. Run the end-to-end payment (creates Ada, Bao and Cho, binds Ada to node b and Bao to node a, adds a 10 CKB dinner, and Bao pays 3.33333333 CKB):
+7. Run the end-to-end payment (Ada, Bao and Cho; a 10 CKB dinner; Bao pays 3.33333333 CKB):
    ```bash
    FIBER_LIVE=1 npx tsx scripts/demo-payment.ts
    ```
 
+For an own-node tab, each member connects the pubkey from their node's `node_info` when they create
+or join the tab.
+
+## The web app
+
+Each page is its own module (`apps/web/src/pages/`) and its own bundle chunk, loaded only when visited.
+
+| Path | Page |
+| --- | --- |
+| `/` | Landing page, with live counters and the latest payment hashes |
+| `/new` | Start a tab (hub nodes or own nodes) |
+| `/join`, `/j/:code` | Join with a code, or from an invite link |
+| `/t/:tripId` | The tab: balances, receipts, shares, the pay sheet, payments |
+| `/proof/:hash` | Public proof of one payment, checked in the browser |
+| `/app` | Your tabs on this device |
+| `/how-it-works`, `/fiber`, `/security`, `/network`, `/faq` | Information pages, in the menu |
+
+The pay sheet, menu and dialogs trap focus and close with Escape; every page has its own title and
+heading; motion stops when the device asks for reduced motion.
+
+| | | |
+| --- | --- | --- |
+| ![Start a tab](docs/screens/new-tab.png) | ![The tab](docs/screens/tab-organizer.png) | ![The proof page](docs/screens/proof.png) |
+
+## API reference
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET /api/health` | anyone | mode, network, settlement |
+| `GET /api/stats` | anyone | settled totals and the latest payment hashes |
+| `POST /api/trips` | anyone | start a tab; returns your token |
+| `GET /api/join/:code` · `POST /api/trips/join` | anyone | preview and join a tab |
+| `GET /api/trips/:id` | member | the tab, with what you can pay now |
+| `POST /api/trips/:id/receipts` | member | add a receipt (equal among chosen people, or exact) |
+| `POST /api/trips/:id/obligations/:ob/pay` | member | pay a share or part of it (hub nodes) |
+| `POST /api/trips/:id/obligations/:ob/invoice` | member | post an invoice from your node (own nodes) |
+| `POST /api/trips/:id/payments/:p/proof` · `…/cancel` | member | hand in the payment secret; withdraw an invoice |
+| `POST /api/trips/:id/members/me/fiber-node` | member | connect, switch or disconnect your node |
+| `GET /api/payments/:id` | member | one payment's status |
+| `GET /api/proof/:hash` | anyone | a payment's hash, secret, amount and fee |
+| `GET /api/ops/attention` | operator | stuck and overpaid payments |
+| `GET /api/ops/evidence` | operator | node report and every payment (no names or tokens) |
+| `GET /api/ops/trips` · `POST /api/ops/trips/:id/archive` | operator | list tabs; archive a test tab |
+| `POST /api/ops/alert-test` | operator | send a test alert and report delivery |
+
 ## Configuration
 
-All settings are environment variables; see [.env.example](.env.example).
+All settings are environment variables; [.env.example](.env.example) lists every one with its default.
 
-| variable | default | meaning |
-|---|---|---|
-| `CORS_ORIGINS` | none | browser origins allowed to call the API from another host (the Netlify frontend) |
-| `HOST`, `HUB_PORT` (or `PORT`) | `127.0.0.1`, `8787` | where the hub listens |
-| `DATABASE_PATH` | `./data/evenlane.sqlite` | SQLite file (event log + projection) |
-| `WEB_DIST` | `./apps/web/dist` | built web app served by the hub |
-| `CLIENT_IP_HEADER` | none | a header the proxy overwrites with the client address; rate limits count per that address (Railway: `x-real-ip`) |
-| `TRUST_PROXY` | `0` | number of reverse proxies in front of the hub (Railway: `1`). The client address is read that many entries from the right of `X-Forwarded-For`, so a forged entry cannot dodge rate limits. Set it only when the hub is reachable solely through the proxy |
-| `RATE_LIMIT_PER_MIN` | `300` | requests per minute per IP; creating, joining and paying get a tenth of that |
-| `EVENLANE_MAX_PAYMENT_MINOR` | `100000000000` (1000 CKB) | largest single payment the hub will send |
-| `EVENLANE_AUTO_BIND` | none | `organizer`: each tab's organizer is paid on the payee node and every guest pays from the payer node (hosted demo) |
-| `EVENLANE_RUN_NODES` | none | `1`: the container also runs the two demo fnn nodes (single-container setup) |
-| `EVENLANE_ROLE` | none | `nodes`: run only the two fnn nodes and a health endpoint (the separate nodes service; see [docs/operations.md](docs/operations.md)) |
-| `EVENLANE_PAYER_RPC_URL`, `EVENLANE_PAYEE_RPC_URL` | none | the two nodes' RPC URLs (server only, never sent to the browser) |
-| `EVENLANE_PAYER_BISCUIT`, `EVENLANE_PAYEE_BISCUIT` | none | Biscuit token sent to each node's RPC when it requires auth |
-| `EVENLANE_MEMBER_NODE_MAP`, `EVENLANE_MEMBER_NODE_MAP_FILE` | none | which member uses which hub node (`memberId:payer,memberId:payee`), when `EVENLANE_AUTO_BIND` is not set |
-| `EVENLANE_DAILY_BUDGET_MINOR`, `EVENLANE_TAB_DAILY_CAP_MINOR` | 500 CKB, 60 CKB | most the hub's nodes send per 24 hours, in all and per tab (`0` turns one off); people see what is left and pay in parts |
-| `PAY_LIMIT_PER_HOUR` | `20` | payments an hour per client address (`0` turns it off) |
-| `EVENLANE_PAYMENTS_FROZEN` | none | `1`: the hub sends no payments and the rebalancer pauses (while restoring nodes) |
-| `EVENLANE_REBALANCE`, `EVENLANE_REBALANCE_EVERY_MS` | on, `600000` | `0` turns off moving funds back to the paying node; how often it checks |
-| `EVENLANE_ALERT_WEBHOOK_URL` | none | https URL that receives operator alerts as JSON (`text` for Slack, `content` for Discord) |
-| `EVENLANE_OPS_TOKEN` | none | bearer token (32+ characters) for `GET /api/ops/attention`, `GET /api/ops/trips` and `POST /api/ops/trips/:id/archive` |
+| Variable | Purpose |
+| --- | --- |
+| `EVENLANE_PAYER_RPC_URL`, `EVENLANE_PAYEE_RPC_URL` | the two nodes' RPC (server only); the hub refuses to start without them |
+| `EVENLANE_PAYER_BISCUIT`, `EVENLANE_PAYEE_BISCUIT` | biscuit token for each node's RPC |
+| `EVENLANE_AUTO_BIND` | `organizer`: each tab's organizer is paid on node b and guests pay from node a |
+| `EVENLANE_MAX_PAYMENT_MINOR` | largest single payment (hosted: 20 CKB) |
+| `EVENLANE_DAILY_BUDGET_MINOR`, `EVENLANE_TAB_DAILY_CAP_MINOR` | most the hub sends per 24 h, in all (500 CKB) and per tab (60 CKB) |
+| `PAY_LIMIT_PER_HOUR`, `RATE_LIMIT_PER_MIN` | payments per hour and requests per minute per client |
+| `EVENLANE_PAYMENTS_FROZEN` | `1`: send nothing and pause the rebalancer (while restoring nodes) |
+| `EVENLANE_REBALANCE`, `EVENLANE_REBALANCE_EVERY_MS` | move funds back to the paying node when its side falls below 40% |
+| `EVENLANE_ALERT_WEBHOOK_URL` | Slack or Discord incoming webhook (or any https endpoint) for alerts |
+| `EVENLANE_OPS_TOKEN` | bearer token (32+ characters) for the `/api/ops` routes |
+| `EVENLANE_ROLE` | `nodes`: run only the two fnn nodes (the separate nodes service) |
+| `DATABASE_PATH`, `WEB_DIST`, `CORS_ORIGINS` | database file, built web app, allowed browser origins |
+| `TRUST_PROXY`, `CLIENT_IP_HEADER` | how the client address is read behind a proxy (Railway: `1`, `x-real-ip`) |
+| `BACKUP_S3_*`, `EVENLANE_BACKUP_KEY` | where encrypted node backups go, and their key |
 
-**Own nodes.** In an own-nodes tab each member connects their node's pubkey (at create, at join, or later with `POST /api/trips/:id/members/me/fiber-node`). A member who is still owed cannot disconnect, and a hub-nodes tab refuses member nodes, so no share is left with nowhere to be paid.
+## Operations
 
-## Payments that need a person
+- **Hosting.** Netlify serves the web app; Railway runs the hub and a separate `fiber-nodes` service, so
+  deploying the hub never restarts the nodes. The image checks the fnn binary's SHA-256 before installing it.
+- **Alerts.** A stuck payment (30 minutes unresolved), an overpayment, a late success and a failed rebalance
+  are logged as `NEEDS OPERATOR` and sent to `EVENLANE_ALERT_WEBHOOK_URL`, at most once an hour each.
+  To route them to Slack: add an incoming webhook for a channel in your Slack workspace, set its URL as
+  `EVENLANE_ALERT_WEBHOOK_URL` on the hub, and check delivery:
+  ```bash
+  curl -X POST -H "authorization: Bearer $EVENLANE_OPS_TOKEN" https://evenlane-production.up.railway.app/api/ops/alert-test
+  ```
+- **Stuck payments.** A flagged payment stays locked, because money may have moved. Read `get_payment` on the
+  paying node, then record the answer:
+  ```bash
+  DATABASE_PATH=./data/evenlane.sqlite npx tsx scripts/resolve-payment.ts <paymentId> succeeded
+  ```
+- **Backups.** Every nodes-service boot takes a cold copy of the channel state, encrypts it with AES-256-GCM
+  and uploads it to a bucket. The container refuses to start with no node state rather than guess.
+- **Shutdown.** On `SIGTERM` the hub stops taking requests, lets payments in progress record their result
+  (up to 10 s), then closes the database.
 
-If the hub cannot resolve a payment for 30 minutes (the payer node is down, or it keeps reporting the payment in flight), it flags the payment, logs `NEEDS OPERATOR`, sends an alert to `EVENLANE_ALERT_WEBHOOK_URL` if set, lists it at `GET /api/ops/attention`, and the app tells both people not to pay that share another way. The share stays locked, because money may have moved. Check `get_payment` on the payer node for the payment hash, then record what it says:
+Runbook: [docs/operations.md](docs/operations.md).
 
-```bash
-DATABASE_PATH=./data/evenlane.sqlite npx tsx scripts/resolve-payment.ts <paymentId> succeeded
+## Development
+
+### Repository layout
+
 ```
-
-```bash
-DATABASE_PATH=./data/evenlane.sqlite npx tsx scripts/resolve-payment.ts <paymentId> failed "payer node get_payment says Failed"
-```
-
-The script is in the container image too (`node --import tsx scripts/resolve-payment.ts …` from `/app`).
-
-## Deploy
-
-`Dockerfile` builds the web app in one stage and runs the hub in a second stage with production dependencies only. The container starts as root just long enough to give the database volume to the `node` user, then drops privileges; it refuses to run the hub as root if it cannot. `railway.json` uses that Dockerfile and checks `/api/health`. The hosted setup runs the image twice: the hub, and a `fiber-nodes` service (`EVENLANE_ROLE=nodes`) that runs both fnn v0.10.1 nodes under a small supervisor (`scripts/supervise-live.sh`) with RPC on the private network behind biscuit auth, so deploying the hub never restarts the nodes. The image checks the committed fnn binary against its sha256 before installing it. `EVENLANE_RUN_NODES=1` still runs everything in one container. The hub shuts down cleanly on `SIGTERM`: it stops taking requests, lets payments in progress record their result (up to 10 s), then closes the database.
-
-## Layout
-
-```
-apps/web/              React + Vite UI
-apps/hub/              Fastify API, SQLite event store, payment sweeper
-packages/ledger/       money rules (pure)
-packages/fiber-port/   FiberPort interface and the live fnn adapter (test fake under test/)
+apps/web/              React + Vite web app: landing, tab, pay sheet, proof page, info pages
+apps/hub/              Fastify API, SQLite event store, payment engine and sweeper, alerts, ops routes
+packages/ledger/       money rules (pure, no I/O)
+packages/fiber-port/   the Fiber boundary: fnn JSON-RPC adapter (test fake under test/)
 packages/shared/       types and zod request schemas
-scripts/               node keys, node start, channel open, live demo payment, container entrypoint, resolve a stuck payment
-docs/                  SPEC, pmf, demo notes
+scripts/               node keys and start, channel open, demo payment, evidence, resolve a payment,
+                       container entrypoint, node move, encrypted backups
+scripts/live/          live checks against the hosted app (API and phone browser)
+docs/                  testnet evidence, live checks, operations, spec, product notes, screenshots, video
 ```
 
-## What is real and what is simulated
+### Quality
 
-See [SUBMISSION.md](SUBMISSION.md#what-is-fully-working-and-what-is-simplified). In short: the money rules, API, UI and the live Fiber payment path are real and tested on testnet. The demo runs both Fiber nodes on one machine, with the hub holding both nodes' RPC access and the operator binding members to nodes, and the public deployment runs those two nodes inside its container, so its payments are real testnet Fiber payments.
+- **Tests:** `npm test` runs 88 cases with Node's test runner, including the audit and review findings
+  as named regression tests.
+- **CI:** type checks, tests and the production build on every push
+  ([workflow](.github/workflows/ci.yml)).
+- **Live checks:** `npm run live:api` and `npm run live:phone` exercise the hosted app with real testnet
+  payments and log every run.
+- **Code:** strict TypeScript, a pure ledger, one module per page, one boundary to Fiber.
+
+## Verification status
+
+| Area | Tests (CI) | CKB testnet, live |
+| --- | --- | --- |
+| Splits, netting, offsets, part payments | Verified | Verified: offset then pay (`0xe91eac45…`), two-part payments |
+| Hub-node payments: invoice, send, status, secret | Verified with the fake port | Verified: 21 payments, no fees |
+| Never paying twice on an unclear outcome | Verified (audit #1 to #4, review H1) | Not provoked live; no payment has been unclear |
+| Own-node payments: invoice check, secret check | Verified | Verified with the hub's two nodes standing in for members' nodes (`0x0f3ca218…`); not yet with two independent people's nodes |
+| Proof page | Verified | Verified in a phone browser on the live site |
+| Alerts | Verified (Slack, Discord, generic payloads; once an hour) | No alert has fired live (nothing has been stuck); delivery to Slack needs a webhook URL set |
+| Rebalancing | Verified with the fake port | Runs every 10 minutes; has not needed to move funds yet |
+| Node move and backups | Verified (move, checksum, S3 signing) | Verified: moved once; restarts on 29 Dec each uploaded an encrypted backup |
+| Mainnet | | Not run; hub-node tabs are custodial and not meant for real money |
+
+## Hackathon requirements
+
+| Requirement | How Evenlane meets it |
+| --- | --- |
+| A product that uses Fiber Network | Every share settles as a Fiber payment over a CKB testnet channel |
+| Working demo with a hosted interface | <https://evenlane.netlify.app>, live on testnet, no login |
+| Real Fiber transactions | 22 payments, listed with hashes and checkable secrets in [docs/testnet-evidence.md](docs/testnet-evidence.md) |
+| Demo video | [docs/evenlane-demo.mp4](docs/evenlane-demo.mp4) |
+| Public repository | this repository |
+| Product-market fit and go-to-market | [docs/pmf.md](docs/pmf.md), [SUBMISSION.md](SUBMISSION.md) |
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/testnet-evidence.md](docs/testnet-evidence.md) | Nodes, channel, funding transaction and every payment, generated from the hub and CKB testnet |
+| [docs/live-checks.md](docs/live-checks.md) | Every run of the live checks, written by the scripts |
+| [docs/operations.md](docs/operations.md) | Running the nodes, backups, recovery, alerts, stuck payments |
+| [docs/demo-notes.md](docs/demo-notes.md) | The first live run on 18 December 2026, step by step |
+| [docs/SPEC.md](docs/SPEC.md) | The build specification (revision 2) and where the build differs |
+| [docs/pmf.md](docs/pmf.md) | Who it is for and why they would keep using it |
+| [SUBMISSION.md](SUBMISSION.md) | The hackathon submission write-up |
+| [CHANGELOG.md](CHANGELOG.md) | Release history |
+| [docs/video-credits.md](docs/video-credits.md) | Music, sound and voice credits for the demo video |
 
 ## License
 
-MIT
+Released under the [MIT License](LICENSE).
+
+Built for the Show Me the Use Case: Fiber Network Product Hackathon, on
+[Fiber Network](https://github.com/nervosnetwork/fiber) and [CKB](https://www.nervos.org).

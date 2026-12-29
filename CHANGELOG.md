@@ -1,0 +1,45 @@
+# Changelog
+
+Dates are UTC. Evenlane runs on CKB testnet only.
+
+## 1.2.0 (29 December 2026)
+
+- **Evidence in the repository.** `npm run evidence` writes `docs/testnet-evidence.md` from the live hub
+  and CKB testnet: the nodes, the channel and its funding transaction (checked on chain), and every
+  payment with its hash and a re-checked payment secret. New operator route `GET /api/ops/evidence`.
+- **Live checks.** `npm run live:api` (a share paid in two parts through the API) and `npm run live:phone`
+  (a part payment from the pay sheet in a phone browser, proof verified, screenshots) run against the
+  hosted app and log every run to `docs/live-checks.md`.
+- **Alerts for Slack and Discord.** Each gets only the fields it understands; `POST /api/ops/alert-test`
+  sends a test message and reports delivery.
+- **Own-node tabs.** A tab chooses how it settles: on everyone's own Fiber node (non-custodial; the hub only
+  checks invoices and secrets) or on the hub's nodes. Hub tabs refuse member nodes; someone who is owed
+  cannot disconnect.
+- **Partial payments.** A share can be paid in parts; the app shows what is paid and what is left, and the
+  limits say how much can be paid now. Settle up walks through every share you owe.
+- **Stuck-payment alerts.** Stuck payments (including ones the node keeps reporting in flight),
+  overpayments, late successes and failed rebalances are logged, sent to a webhook and listed for the
+  operator. Operator routes to list and archive test tabs.
+- **Web fixes from a live-site review.** Accessible dialogs and menu, page titles and headings, a bad
+  invite page, the join code shown on its own, contrast, reduced motion, and five layout bugs on phones.
+- **Operations.** The hub serves before it contacts the nodes; sweeps run one at a time; the fnn binary is
+  checked against its SHA-256; node state moves only after a matching checksum; the old node bundle is
+  removed.
+
+## 1.1.0 (18–19 December 2026)
+
+- Payment proof from the receiving node's secret, checked in the browser at `/proof/<hash>`.
+- Channel rebalancing back toward the paying node.
+- The two Fiber nodes moved to their own Railway service, with RPC auth, boot backups and encrypted
+  off-volume copies.
+- Landing page, menu and information pages; the Netlify frontend; real network stats.
+- The simulated payment mode removed: the hub refuses to start without two real nodes.
+- Demo video re-recorded from the live app.
+
+## 1.0.0 (18 December 2026)
+
+- Ledger (exact splits, netting, offsets), Fiber port for fnn v0.10.1, hub with an append-only event log,
+  and the phone-first web app.
+- First live testnet payment through the hub; hosted demo on Railway.
+- Fixes from the first audit and an independent review: never paying twice on an unclear outcome,
+  checking a payment on the node that sent it, proxy-aware rate limits.

@@ -94,7 +94,6 @@ const ev = await json<{ generatedAt: string; network: string; nodes: Node[] | nu
   { headers: { authorization: `Bearer ${TOKEN}` } },
 );
 const health = await json<any>(`${HUB}/api/health`);
-const stats = await json<any>(`${HUB}/api/stats`).catch(() => null);
 
 const lines: string[] = [];
 const w = (s = "") => lines.push(s);
@@ -130,9 +129,9 @@ const ok = ev.payments.filter((p) => p.status === "succeeded");
 const verified = ok.filter((p) => secretOk(p.paymentHash, p.preimage)).length;
 w("### Payments recorded by the hosted hub");
 w();
-w(`${ev.counts.succeeded ?? 0} succeeded, ${ev.counts.failed ?? 0} failed (nothing sent, or refused by a node), ${ev.counts.pending ?? 0} pending. ${verified} of the ${ok.length} succeeded payments carry a payment secret whose SHA-256 equals the payment hash (re-checked by this script); the rest settled before the hub stored secrets.${stats ? ` The public counters show ${stats.payments} payments in tabs that are not archived.` : ""}`);
+w(`${ev.counts.succeeded ?? 0} succeeded, ${ev.counts.failed ?? 0} failed (nothing sent, or refused by a node), ${ev.counts.pending ?? 0} pending. ${verified} of the ${ok.length} succeeded payments carry a payment secret whose SHA-256 equals the payment hash (re-checked by this script); the rest settled before the hub stored secrets.`);
 w();
-w("| # | Settled (UTC) | Amount | Fee | How | Payment hash | Secret checks | Proof |");
+w("| # | Settled (UTC; created, for the first two) | Amount | Fee | How | Payment hash | Secret checks | Proof |");
 w("| --- | --- | --- | --- | --- | --- | --- | --- |");
 ok.forEach((p, i) => {
   const how = p.mode === "direct" ? `own node (secret from ${p.proofBy ?? "?"})` : "hub nodes";

@@ -20,6 +20,8 @@ const j = async (method, path, body, token) => {
   });
   return { status: r.status, body: await r.json().catch(() => ({})) };
 };
+// Error text never carries a response body: those can hold a member token.
+const why = (r) => `${r.status} ${r.body?.code ?? ""} ${r.body?.message ?? ""}`.trim();
 const fail = (msg, hashes = []) => {
   console.error("FAIL:", msg);
   logRun({ check: "API: two-part payment", ok: false, detail: msg, hashes });
@@ -31,20 +33,21 @@ console.log("hub", JSON.stringify(health));
 if (health.fiberMode !== "live") fail(`hub is not in live mode (${health.fiberMode})`);
 
 const ada = await j("POST", "/trips", { name: "Live API check (test)", displayName: "Ada" });
-if (ada.status !== 200) fail(`create tab: ${ada.status} ${JSON.stringify(ada.body)}`);
+if (ada.status >= 300 || !ada.body.trip) fail(`create tab: ${why(ada)}`);
 const tripId = ada.body.trip.id;
 const bao = await j("POST", "/trips/join", { joinCode: ada.body.trip.joinCode, displayName: "Bao" });
+if (bao.status >= 300 || !bao.body.token) fail(`join tab: ${why(bao)}`);
 await j("POST", `/trips/${tripId}/receipts`, { totalMinor: "300000000", memo: "Dinner", splitMode: "equal" }, ada.body.token);
 let view = (await j("GET", `/trips/${tripId}`, undefined, bao.body.token)).body;
 const ob = view.obligations.find((o) => o.fromMemberId === bao.body.member.id);
-if (!ob || ob.amountMinor !== "150000000") fail(`expected a 1.5 CKB share, got ${JSON.stringify(ob)}`);
+if (!ob || ob.amountMinor !== "150000000") fail(`expected a 1.5 CKB share, got ${ob?.amountMinor ?? "none"}`);
 
 const hashes = [];
 async function pay(expected, amount) {
   const t0 = Date.now();
   const r = await j("POST", `/trips/${tripId}/obligations/${ob.id}/pay`, { expectedAmountMinor: expected, ...(amount ? { amountMinor: amount } : {}) }, bao.body.token);
   let p = r.body.payment;
-  if (!p) fail(`pay ${amount ?? expected}: ${r.status} ${JSON.stringify(r.body)}`, hashes);
+  if (!p) fail(`pay ${amount ?? expected}: ${why(r)}`, hashes);
   while (p.status === "pending" && Date.now() - t0 < 90_000) {
     await new Promise((x) => setTimeout(x, 1500));
     p = (await j("GET", `/payments/${p.id}`, undefined, bao.body.token)).body.payment;
@@ -62,11 +65,11 @@ async function pay(expected, amount) {
 const s1 = await pay("150000000", "100000000");
 view = (await j("GET", `/trips/${tripId}`, undefined, bao.body.token)).body;
 const mid = view.obligations.find((o) => o.id === ob.id);
-if (mid.status !== "open" || mid.settledMinor !== "100000000") fail(`after the first part: ${JSON.stringify(mid)}`, hashes);
+if (mid.status !== "open" || mid.settledMinor !== "100000000") fail(`after the first part: ${mid.status}, ${mid.settledMinor} settled`, hashes);
 const s2 = await pay("50000000");
 view = (await j("GET", `/trips/${tripId}`, undefined, bao.body.token)).body;
 const end = view.obligations.find((o) => o.id === ob.id);
-if (end.status !== "paid") fail(`after the rest: ${JSON.stringify(end)}`, hashes);
+if (end.status !== "paid") fail(`after the rest: ${end.status}, ${end.settledMinor} settled`, hashes);
 
 if (OPS) await j("POST", `/ops/trips/${tripId}/archive`, {}, OPS);
 console.log("pass: 1.5 CKB share paid as 1 + 0.5 CKB; both secrets check");

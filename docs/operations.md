@@ -51,12 +51,15 @@ channel, and put the new node folders on the volume by hand.
 The hub raises an alert when a payment stays unresolved for 30 minutes (including one the payer node
 keeps reporting in flight), when a payment pays more than was left on a share, when a payment recorded
 as not sent turns out to have succeeded, and when a rebalance fails. Each alert is logged as
-`NEEDS OPERATOR` and, with `EVENLANE_ALERT_WEBHOOK_URL` (https), POSTed as JSON with `text` (Slack)
-and `content` (Discord) fields; the same alert about the same payment goes out at most once an hour.
+`NEEDS OPERATOR` and, with `EVENLANE_ALERT_WEBHOOK_URL` (https), POSTed there: a Slack incoming
+webhook (`hooks.slack.com`) gets `{"text": …}`, a Discord webhook gets `{"content": …}`, and any other
+endpoint gets JSON with both plus the alert's fields. The same alert about the same payment goes out at
+most once an hour. `POST /api/ops/alert-test` sends one test message and says whether it arrived.
 
 With `EVENLANE_OPS_TOKEN` (32+ characters) set:
 - `GET /api/ops/attention` lists stuck and overpaid payments;
 - `GET /api/ops/trips` lists every tab (id, name, size), to find test tabs;
+- `GET /api/ops/evidence` returns what the nodes report and every payment (used by `npm run evidence`);
 - `POST /api/ops/trips/<tripId>/archive` archives a tab (test tabs): it can no longer be joined and
   leaves the public counts.
 
