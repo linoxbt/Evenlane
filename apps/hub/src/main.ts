@@ -1,7 +1,6 @@
 import { fiberPortFromEnv, LiveFiberPort } from "@evenlane/fiber-port";
 import { buildApp } from "./app.ts";
-import { makeAlert } from "./alerts.ts";
-import type { Alert } from "./payments.ts";
+import { makeAlert, type Alerter } from "./alerts.ts";
 import { Store } from "./store.ts";
 
 const env = process.env;
@@ -73,7 +72,7 @@ function minorFromEnv(name: string, def: bigint): bigint | undefined {
 }
 
 // Alerts are bound once the app (and its logger) exists.
-let alertImpl: Alert = () => {};
+let alertImpl: Alerter | null = null;
 const opsToken = env.EVENLANE_OPS_TOKEN?.trim() || undefined;
 if (opsToken && opsToken.length < 32) console.error("[config] EVENLANE_OPS_TOKEN must be at least 32 characters; operator routes are off");
 
@@ -97,7 +96,8 @@ const app = buildApp({
   paymentsFrozen,
   maxPaymentMinor: port instanceof LiveFiberPort ? port.maxPaymentMinor : undefined,
   opsToken: opsToken && opsToken.length >= 32 ? opsToken : undefined,
-  alert: (kind, info) => alertImpl(kind, info),
+  alert: (kind, info) => alertImpl?.(kind, info),
+  alertTest: () => alertImpl!.test(),
 });
 alertImpl = makeAlert({ webhookUrl: env.EVENLANE_ALERT_WEBHOOK_URL, log: app.log, hub: env.RAILWAY_PUBLIC_DOMAIN || undefined });
 
@@ -133,11 +133,11 @@ if (port instanceof LiveFiberPort && env.EVENLANE_REBALANCE !== "0" && !payments
     try {
       const r = await (port as LiveFiberPort).rebalance({ network: (env.EVENLANE_NETWORK as "testnet" | "mainnet") ?? "testnet" });
       if (r.action !== "none" || first) app.log.info(r, "rebalance");
-      if (r.action === "failed") alertImpl("rebalance_failed", { reason: r.reason ?? "the node reported the move as failed", amountMinor: r.amountMinor });
+      if (r.action === "failed") alertImpl?.("rebalance_failed", { reason: r.reason ?? "the node reported the move as failed", amountMinor: r.amountMinor });
       first = false;
     } catch (e) {
       app.log.warn(e, "rebalance failed");
-      alertImpl("rebalance_failed", { reason: (e as Error).message });
+      alertImpl?.("rebalance_failed", { reason: (e as Error).message });
     } finally {
       running = false;
     }

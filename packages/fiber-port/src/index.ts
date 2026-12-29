@@ -115,7 +115,30 @@ export interface FiberPort {
   getPayment(input: { debtorMemberId: string; paymentHash: string; payerNode?: string | null }): Promise<FiberPayResult>;
   /** Decode an invoice without paying it (stateless parse_invoice). Throws FiberError BAD_INVOICE. */
   parseInvoice?(invoiceAddress: string): Promise<ParsedInvoice>;
+  /** What the hub's own nodes report about themselves and their channels (operator evidence). */
+  report?(): Promise<NodeReport[]>;
 }
+
+export type ChannelReport = {
+  channelId: string;
+  peerPubkey: string | null;
+  state: string;
+  localMinor: string;
+  remoteMinor: string;
+  /** Funding transaction on CKB (the first 32 bytes of channel_outpoint). */
+  fundingTxHash: string | null;
+  createdAt: string | null;
+};
+export type NodeReport = { role: "payer" | "payee"; pubkey: string; version: string | null; chainHash: string | null; channels: ChannelReport[] };
+
+const stateName = (st: unknown): string =>
+  typeof st === "string" ? st : st && typeof st === "object" && "state_name" in st ? String((st as any).state_name) : "unknown";
+const hexTime = (v: unknown): string | null => {
+  if (typeof v !== "string" || !/^0x[0-9a-f]+$/i.test(v)) return null;
+  const n = Number(BigInt(v));
+  const ms = n > 1e14 ? n / 1000 : n; // fnn reports milliseconds; tolerate microseconds
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+};
 
 // ---------------- JSON-RPC (§11) ----------------
 
@@ -252,6 +275,31 @@ export class LiveFiberPort implements FiberPort {
     const info = await rpc<any>(role === "payer" ? this.cfg.payer : this.cfg.payee, "node_info", undefined, 10_000);
     this.pubkeys.set(role, info.pubkey);
     return info.pubkey;
+  }
+
+  async report(): Promise<NodeReport[]> {
+    const out: NodeReport[] = [];
+    for (const role of ["payer", "payee"] as const) {
+      const node = role === "payer" ? this.cfg.payer : this.cfg.payee;
+      const info = await rpc<any>(node, "node_info", undefined, 10_000);
+      const list = await rpc<any>(node, "list_channels", {}, 10_000);
+      out.push({
+        role,
+        pubkey: String(info?.pubkey ?? ""),
+        version: info?.version ?? null,
+        chainHash: info?.chain_hash ?? null,
+        channels: (list?.channels ?? []).map((c: any) => ({
+          channelId: String(c.channel_id ?? ""),
+          peerPubkey: c.pubkey ?? c.peer_pubkey ?? null,
+          state: stateName(c.state),
+          localMinor: BigInt(c.local_balance ?? "0x0").toString(),
+          remoteMinor: BigInt(c.remote_balance ?? "0x0").toString(),
+          fundingTxHash: typeof c.channel_outpoint === "string" && c.channel_outpoint.length >= 66 ? c.channel_outpoint.slice(0, 66) : null,
+          createdAt: hexTime(c.created_at),
+        })),
+      });
+    }
+    return out;
   }
 
   async boot(): Promise<void> {

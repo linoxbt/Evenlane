@@ -216,6 +216,8 @@ export class Store {
   payments(tripId: string) { return this.many<Payment>("SELECT data FROM payments WHERE trip_id = ? ORDER BY seq", tripId); }
   payment(id: string) { return this.one<Payment>("SELECT data FROM payments WHERE id = ?", id); }
   paymentsForObligation(id: string) { return this.many<Payment>("SELECT data FROM payments WHERE obligation_id = ? ORDER BY seq", id); }
+  /** Every payment, oldest first (operator evidence). */
+  allPayments() { return this.many<Payment>("SELECT data FROM payments ORDER BY seq"); }
   pendingPayments() { return this.many<Payment>("SELECT data FROM payments WHERE status = 'pending' ORDER BY seq"); }
   failedPaymentsSince(iso: string) {
     return this.many<Payment>("SELECT data FROM payments WHERE status = 'failed' AND json_extract(data, '$.createdAt') >= ? ORDER BY seq", iso);

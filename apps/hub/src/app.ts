@@ -54,6 +54,8 @@ export type AppOptions = PaymentOptions & {
   payRespondWithinMs?: number;
   /** Bearer token for the operator routes under /api/ops (at least 32 characters). Off when unset. */
   opsToken?: string;
+  /** Sends a test message to the alert channel (POST /api/ops/alert-test). */
+  alertTest?: () => Promise<{ configured: boolean; delivered: boolean; status?: number; error?: string }>;
 };
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -410,6 +412,53 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
           members: store.members(t.id).filter(active).length, receipts: store.receipts(t.id).length, payments: store.payments(t.id).length,
         })),
       };
+    });
+
+    /**
+     * Evidence: what the hub's nodes report (pubkeys, channels, funding transactions) and every
+     * payment with its hash, amount, fee and payment secret. No tab names, member names or tokens.
+     */
+    api.get("/api/ops/evidence", async (req) => {
+      authOps(req);
+      let nodes: unknown = null;
+      let nodesError: string | null = null;
+      try {
+        nodes = opts.port.report ? await opts.port.report() : null;
+      } catch (e) {
+        nodesError = (e as Error).message;
+      }
+      const all = store.allPayments();
+      return {
+        generatedAt: now(),
+        network: opts.network ?? "testnet",
+        nodes,
+        nodesError,
+        counts: {
+          succeeded: all.filter((p) => p.status === "succeeded").length,
+          failed: all.filter((p) => p.status === "failed").length,
+          pending: all.filter((p) => p.status === "pending").length,
+        },
+        payments: all.map((p) => ({
+          paymentHash: p.paymentHash,
+          status: p.status,
+          mode: p.mode,
+          amountMinor: p.amountMinor,
+          feeMinor: p.feeMinor,
+          preimage: p.status === "succeeded" ? p.preimage ?? null : null,
+          proofBy: p.proofBy ?? null,
+          payerNode: p.payerNode ?? null,
+          payeePubkey: p.payeePubkey ?? null,
+          createdAt: p.createdAt,
+          settledAt: p.settledAt ?? null,
+          error: p.status === "failed" ? p.error : null,
+        })),
+      };
+    });
+
+    /** Sends one test message to the alert channel and says whether it arrived. */
+    api.post("/api/ops/alert-test", async (req) => {
+      authOps(req);
+      return opts.alertTest ? await opts.alertTest() : { configured: false, delivered: false };
     });
 
     /** Archive a tab (for example a test tab): it can no longer be joined and leaves the public counts. */

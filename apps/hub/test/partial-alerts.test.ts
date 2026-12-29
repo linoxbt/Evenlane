@@ -140,7 +140,7 @@ test("people see plain messages for bad input", async () => {
   assert.equal(r.body.message, "Enter your name.");
 });
 
-test("alerts go to the webhook as JSON with text for Slack and content for Discord, once per hour per payment", async () => {
+test("alerts go to a generic webhook as JSON with text and content, once per hour per payment", async () => {
   const sent: any[] = [];
   const log = { warn: () => {} };
   const alert = makeAlert({ webhookUrl: "https://hooks.example/x", log, fetchImpl: (async (_u: any, init: any) => { sent.push(JSON.parse(init.body)); return new Response("ok"); }) as typeof fetch });
@@ -156,4 +156,41 @@ test("alerts go to the webhook as JSON with text for Slack and content for Disco
   const none: any[] = [];
   makeAlert({ webhookUrl: "http://insecure", log, fetchImpl: (async () => { none.push(1); return new Response(""); }) as typeof fetch })("overpaid", { paymentId: "x" });
   assert.equal(none.length, 0);
+});
+
+test("Slack gets only text, Discord only content; the test alert reports delivery", async () => {
+  const log = { warn: () => {} };
+  const bodies: Record<string, any[]> = { slack: [], discord: [] };
+  const fake = (k: "slack" | "discord", status = 200) =>
+    (async (_u: any, init: any) => { bodies[k].push(JSON.parse(init.body)); return new Response("ok", { status }); }) as typeof fetch;
+  const slack = makeAlert({ webhookUrl: "https://hooks.slack.com/services/T/B/x", log, fetchImpl: fake("slack") });
+  slack("overpaid", { paymentId: "p9" });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(Object.keys(bodies.slack[0]), ["text"]);
+  assert.match(bodies.slack[0].text, /paid more than was left/);
+  assert.deepEqual(await slack.test(), { configured: true, delivered: true, status: 200 });
+  assert.match(bodies.slack[1].text, /test alert/);
+
+  const discord = makeAlert({ webhookUrl: "https://discord.com/api/webhooks/1/x", log, fetchImpl: fake("discord", 404) });
+  discord("late_success", { paymentId: "p8" });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(Object.keys(bodies.discord[0]), ["content"]);
+  assert.deepEqual(await discord.test(), { configured: true, delivered: false, status: 404 });
+  assert.deepEqual(await makeAlert({ log }).test(), { configured: false, delivered: false });
+});
+
+test("operator evidence lists every payment and the nodes' report, and the alert test runs; both need the token", async () => {
+  const s = setup(new FakeFiberPort(), { alertTest: async () => ({ configured: true, delivered: true, status: 200 }) });
+  const t = await tab(s.call);
+  const paid = await s.call("POST", t.payUrl, { expectedAmountMinor: "500" }, t.bao.token);
+  assert.equal(paid.body.payment.status, "succeeded");
+  assert.equal((await s.call("GET", "/api/ops/evidence")).status, 401);
+  assert.equal((await s.call("POST", "/api/ops/alert-test")).status, 401);
+  const ev = (await s.call("GET", "/api/ops/evidence", undefined, OPS)).body;
+  assert.equal(ev.counts.succeeded, 1);
+  assert.equal(ev.payments[0].paymentHash, paid.body.payment.paymentHash);
+  assert.equal(ev.payments[0].amountMinor, "500");
+  assert.equal(JSON.stringify(ev).includes("Secret dinner"), false); // no receipt or tab text
+  assert.equal(JSON.stringify(ev).includes(t.bao.token), false);
+  assert.deepEqual((await s.call("POST", "/api/ops/alert-test", undefined, OPS)).body, { configured: true, delivered: true, status: 200 });
 });

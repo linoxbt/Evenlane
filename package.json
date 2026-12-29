@@ -15,7 +15,10 @@
     "dev:web": "npm run dev -w @evenlane/web",
     "build": "npm run build -w @evenlane/web",
     "start": "tsx apps/hub/src/main.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "evidence": "tsx scripts/evidence.ts",
+    "live:api": "node scripts/live/api-check.mjs",
+    "live:phone": "node scripts/live/phone-check.mjs"
   },
   "devDependencies": {
     "@ckb-ccc/core": "^1.25.0",
