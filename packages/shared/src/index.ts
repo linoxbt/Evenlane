@@ -31,7 +31,15 @@ export type Asset =
       script: { codeHash: string; hashType: "type" | "data" | "data1"; args: string };
     };
 
-export type Trip = { id: string; name: string; asset: Asset; joinCode: string; createdAt: string };
+/**
+ * How a tab's shares are paid.
+ * "hub": the hub's own Fiber nodes send every payment (the custodial demo: one click, the hub holds the funds).
+ * "own": every member pays and is paid on their own Fiber node; the hub only checks invoices and payment
+ * secrets and never holds any money. Fixed when the tab is created. Older tabs have no field and are "hub".
+ */
+export type Settlement = "hub" | "own";
+export type Trip = { id: string; name: string; asset: Asset; joinCode: string; createdAt: string; settlement?: Settlement; archivedAt?: string };
+export const settlementOf = (t: Pick<Trip, "settlement">): Settlement => t.settlement ?? "hub";
 
 export type Member = {
   id: string;
@@ -113,8 +121,12 @@ export type Payment = {
 /** `paying`: one share with a payment in flight, shown on its own because it cannot be netted until it resolves. */
 export type NetEdgeView = { debtorId: string; creditorId: string; amountMinor: Minor; obligationIds: string[]; paying?: boolean };
 
+/** Spending limits that apply to this tab right now (hub tabs only), in minor units; null = no limit. */
+export type PayLimits = { maxPaymentMinor: Minor | null; tabLeftTodayMinor: Minor | null; hubLeftTodayMinor: Minor | null };
+
 export type TripView = {
   trip: Trip;
+  limits?: PayLimits;
   me: PublicMember;
   members: PublicMember[];
   receipts: Receipt[];
@@ -135,7 +147,8 @@ export type LedgerEvent =
   | { type: "PaymentFailed"; paymentId: string; error: string }
   | { type: "PaymentFlagged"; paymentId: string }
   | { type: "ObligationsOffset"; offsets: { obligationId: string; amountMinor: Minor }[] }
-  | { type: "MemberLeft"; memberId: string; at: string };
+  | { type: "MemberLeft"; memberId: string; at: string }
+  | { type: "TripArchived"; tripId: string; at: string };
 
 // ---- limits ----
 export const MAX_MEMBERS = 50;
@@ -143,14 +156,18 @@ export const MAX_RECEIPTS = 500;
 
 // ---- HTTP request bodies ----
 
-const DisplayName = z.string().trim().min(1).max(40);
+const DisplayName = z.string().trim().min(1, "Enter your name.").max(40);
 export const FiberPubkeySchema = z
   .string()
-  .regex(/^[0-9a-fA-F]{66}$/, "fiberPubkey must be 66 hex chars, compressed secp256k1, without 0x");
+  .regex(/^[0-9a-fA-F]{66}$/, "A node key is the 66-character pubkey from node_info (it starts with 02 or 03), without 0x.");
 
 export const CreateTripBody = z.object({
-  name: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1, "Give the tab a name.").max(80),
   displayName: DisplayName,
+  /** "own": everyone settles on their own Fiber node. Default "hub". */
+  settlement: z.enum(["hub", "own"]).default("hub"),
+  /** Own-node tabs: the creator's node public key (can be added later). */
+  fiberPubkey: FiberPubkeySchema.optional(),
   asset: z
     .object({ kind: z.literal("ckb"), network: z.literal("testnet") })
     .default({ kind: "ckb", network: "testnet" }),
@@ -178,7 +195,10 @@ export const DirectInvoiceBody = z.object({ invoice: z.string().trim().min(20).m
 /** The payment secret (preimage) of a direct payment. */
 export const PaymentProofBody = z.object({ preimage: z.string().trim().regex(/^0x[0-9a-fA-F]{64}$/, "preimage must be 0x and 64 hex chars") });
 
-/** The amount the person confirmed; the hub refuses to charge anything else. */
-export const PayBody = z.object({ expectedAmountMinor: MinorSchema }).partial();
+/**
+ * expectedAmountMinor: what was left on the share when the person opened it; if it changed, nothing is sent.
+ * amountMinor: how much to pay now (part of the share, or all of it). Defaults to everything left.
+ */
+export const PayBody = z.object({ expectedAmountMinor: MinorSchema, amountMinor: MinorSchema }).partial();
 
 export type ApiError = { error: string; message: string };

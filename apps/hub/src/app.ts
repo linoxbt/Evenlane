@@ -3,14 +3,14 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
 import fastifyHelmet from "@fastify/helmet";
 import fastifyRateLimit from "@fastify/rate-limit";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { ulid } from "ulid";
 import { ZodError, type ZodType } from "zod";
 import {
   AddReceiptBody, CreateTripBody, DirectInvoiceBody, JoinTripBody, MAX_MEMBERS, MAX_RECEIPTS, PayBody, PaymentProofBody, SetFiberNodeBody,
-  type Asset, type Member, type PublicMember, type Receipt, type Trip, type TripView,
+  settlementOf, type Asset, type Member, type PublicMember, type Receipt, type Trip, type TripView,
 } from "@evenlane/shared";
 import { LedgerError, issueObligations, netEdges, parseMinor, remaining, splitEqual, splitExact } from "@evenlane/ledger";
 import { FiberError, type FiberPort } from "@evenlane/fiber-port";
@@ -26,7 +26,6 @@ export type AppOptions = PaymentOptions & {
   corsOrigins?: string[];
   webDist?: string | null;
   logger?: boolean;
-  /** Trust X-Forwarded-For (set behind a proxy such as Railway) so rate limits apply per client. */
   /**
    * Number of reverse proxies in front of the hub (Railway: 1). The client address is taken that many
    * hops from the right of X-Forwarded-For, so a forged left-hand entry is ignored. 0 = no proxy.
@@ -53,6 +52,8 @@ export type AppOptions = PaymentOptions & {
   network?: string;
   /** The pay route answers within this long; the flow continues and the client polls. */
   payRespondWithinMs?: number;
+  /** Bearer token for the operator routes under /api/ops (at least 32 characters). Off when unset. */
+  opsToken?: string;
 };
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -131,9 +132,15 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
     if (err instanceof ZodError) {
       const issue = err.issues[0];
       const code = issue?.message === "BAD_MINOR" ? "BAD_MINOR" : "BAD_REQUEST";
-      return reply.status(400).send({ error: code, message: `${issue?.path.join(".") || "body"}: ${issue?.message}` });
+      // Messages written for people are sent as they are; generic ones name the field.
+      const custom = issue && issue.message !== "BAD_MINOR" && !/expected|invalid|too (small|big)/i.test(issue.message);
+      const message = issue?.message === "BAD_MINOR" ? "Enter an amount like 10 or 3.5." : custom ? issue!.message : `${issue?.path.join(".") || "body"}: ${issue?.message}`;
+      return reply.status(400).send({ error: code, message });
     }
-    if (err?.statusCode === 429) return reply.status(429).send({ error: "RATE_LIMITED", message: "Too many requests. Wait a minute and try again." });
+    if (err?.statusCode === 429) {
+      const hourly = /\/pay$/.test(req.routeOptions?.url ?? "") && payPerHour > 0;
+      return reply.status(429).send({ error: "RATE_LIMITED", message: hourly ? `At most ${payPerHour} payments an hour from one place. Nothing was sent. Try again later.` : "Too many requests. Wait a minute and try again." });
+    }
     if (err?.statusCode && err.statusCode < 500) return reply.status(err.statusCode).send({ error: "BAD_REQUEST", message: err.message });
     req.log.error(err);
     return reply.status(500).send({ error: "INTERNAL", message: "Something went wrong on the hub." });
@@ -187,8 +194,10 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
     const paying = obligations
       .filter((o) => locked.has(o.id) && o.status === "open")
       .map((o) => ({ debtorId: o.fromMemberId, creditorId: o.toMemberId, amountMinor: remaining(o).toString(), obligationIds: [o.id], paying: true }));
+    const limits = payments.limits(trip);
     return {
       trip,
+      ...(limits ? { limits } : {}),
       me: publicMember(me),
       members: store.members(trip.id).map(publicMember),
       receipts: store.receipts(trip.id),
@@ -222,8 +231,8 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       const asset: Asset = { kind: "ckb", displayDecimals: 8, network: body.asset?.network ?? "testnet" };
       let joinCode = newJoinCode();
       while (store.tripByJoinCode(joinCode)) joinCode = newJoinCode();
-      const trip: Trip = { id: ulid(), name: body.name, asset, joinCode, createdAt: now() };
-      const { member, token } = newMember(trip.id, body.displayName, null);
+      const trip: Trip = { id: ulid(), name: body.name, asset, joinCode, createdAt: now(), settlement: body.settlement };
+      const { member, token } = newMember(trip.id, body.displayName, body.settlement === "own" ? body.fiberPubkey?.toLowerCase() ?? null : null);
       store.append(trip.id, [{ type: "TripCreated", trip }, { type: "MemberJoined", member }]);
       return reply.status(201).send({ trip, member: publicMember(member), token });
     });
@@ -231,17 +240,18 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
     api.post("/api/trips/join", strict, async (req, reply) => {
       const body = parse(JoinTripBody, req.body);
       const trip = store.tripByJoinCode(normalizeJoinCode(body.joinCode));
-      if (!trip) throw new HttpError(404, "JOIN_CODE", "No trip with that join code.");
+      if (!trip || trip.archivedAt) throw new HttpError(404, "JOIN_CODE", "No tab with that join code.");
       if (store.members(trip.id).filter(active).length >= MAX_MEMBERS) throw new HttpError(409, "TRIP_FULL", `A tab holds at most ${MAX_MEMBERS} people.`);
-      const { member, token } = newMember(trip.id, body.displayName, body.fiberPubkey?.toLowerCase() ?? null);
+      // A member's own node is only used in own-node tabs.
+      const { member, token } = newMember(trip.id, body.displayName, settlementOf(trip) === "own" ? body.fiberPubkey?.toLowerCase() ?? null : null);
       store.append(trip.id, [{ type: "MemberJoined", member }]);
       return reply.status(201).send({ trip, member: publicMember(member), token });
     });
 
-    /** Public preview for the share link: trip name and member names only. */
     /**
-     * Public proof of one settled payment: the invoice the payee's node signed, and the secret the
-     * payer's node learned by paying it. Anyone can check sha256(preimage) = paymentHash.
+     * Public proof of one settled payment: the payment hash and the secret that unlocks it. Anyone can
+     * check sha256(preimage) = paymentHash. The invoice itself is not published: it carries a
+     * description, and a tab's details stay private.
      */
     api.get<{ Params: { paymentHash: string } }>("/api/proof/:paymentHash", async (req) => {
       const h = req.params.paymentHash.toLowerCase();
@@ -249,17 +259,18 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       const p = store.paymentByHash(h);
       if (!p) throw new HttpError(404, "NOT_FOUND", "No settled payment with that hash.");
       return {
-        paymentHash: p.paymentHash, preimage: p.preimage ?? null, invoiceAddress: p.invoiceAddress, payeePubkey: p.payeePubkey ?? null,
+        paymentHash: p.paymentHash, preimage: p.preimage ?? null, payeePubkey: p.payeePubkey ?? null,
         amountMinor: p.amountMinor, feeMinor: p.feeMinor, settledAt: p.settledAt ?? null, network: opts.network ?? "testnet",
         custody: p.mode === "direct" ? "member" : "hub",
         proofBy: p.proofBy ?? null,
       };
     });
 
+    /** Public preview for the share link: tab name, how it settles, and member names only. */
     api.get<{ Params: { joinCode: string } }>("/api/join/:joinCode", async (req) => {
       const trip = store.tripByJoinCode(normalizeJoinCode(req.params.joinCode));
-      if (!trip) throw new HttpError(404, "JOIN_CODE", "No trip with that join code.");
-      return { tripId: trip.id, tripName: trip.name, members: store.members(trip.id).filter(active).map((m) => m.displayName) };
+      if (!trip || trip.archivedAt) throw new HttpError(404, "JOIN_CODE", "No tab with that join code.");
+      return { tripId: trip.id, tripName: trip.name, settlement: settlementOf(trip), members: store.members(trip.id).filter(active).map((m) => m.displayName) };
     });
 
     api.get<{ Params: { tripId: string } }>("/api/trips/:tripId", async (req, reply) => {
@@ -296,13 +307,12 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
         ...(body.splitMode === "exact" ? { shares: body.shares } : {}), ...(participants ? { participants } : {}), createdAt: now(),
       };
       const obligations = issueObligations({ tripId: trip.id, receiptId: receipt.id, payerId: member.id, shares, createdAt: receipt.createdAt, newId: ulid });
-      if (settlement === "organizer") {
-        const all = store.members(trip.id);
-        const organizerId = all[0]?.id;
-        // Debts to someone with their own Fiber node are paid node to node, so any member may owe them.
-        const ownNode = new Set(all.filter((m) => m.fiberPubkey).map((m) => m.id));
-        if (obligations.some((o) => o.fromMemberId !== organizerId && o.toMemberId !== organizerId && !ownNode.has(o.toMemberId))) {
-          throw new HttpError(422, "GUEST_TO_GUEST", "On this hosted demo a guest is paid through the hub's nodes only by the organizer. To be paid by other guests, connect your own Fiber node first.");
+      // Hub tabs on the hosted demo: guests share one Fiber node, so every debt runs to or from the
+      // organizer. Own-node tabs have no such limit: everyone pays from their own node.
+      if (settlement === "organizer" && settlementOf(trip) === "hub") {
+        const organizerId = store.members(trip.id)[0]?.id;
+        if (obligations.some((o) => o.fromMemberId !== organizerId && o.toMemberId !== organizerId)) {
+          throw new HttpError(422, "GUEST_TO_GUEST", "In a tab paid through the hub's nodes, guests split receipts with the organizer only. To let anyone owe anyone, start a tab where everyone uses their own Fiber node.");
         }
       }
       store.append(trip.id, [{ type: "ReceiptAdded", receipt }, { type: "ObligationsIssued", receiptId: receipt.id, obligations }]);
@@ -314,7 +324,7 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       const { member, trip } = authTrip(req, req.params.tripId);
       if (opts.paymentsFrozen) throw new HttpError(503, "PAYMENTS_PAUSED", "Payments are paused for node maintenance. Nothing was sent. Try again later.");
       const body = parse(PayBody, req.body ?? {});
-      const { payment, done } = await payments.start(trip, member, req.params.obligationId, body.expectedAmountMinor);
+      const { payment, done } = await payments.start(trip, member, req.params.obligationId, body.expectedAmountMinor, body.amountMinor);
       // Answer within a bounded time. The flow keeps going; the client polls GET /payments/:id.
       let timer: NodeJS.Timeout | undefined;
       const out = await Promise.race([done, new Promise<null>((r) => (timer = setTimeout(() => r(null), payRespondWithinMs)))]);
@@ -342,8 +352,17 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       const { member, trip } = authTrip(req, req.params.tripId);
       const body = parse(SetFiberNodeBody, req.body);
       const key = body.fiberPubkey?.toLowerCase() ?? null;
+      // Hub tabs pay everyone through the hub's nodes; a member node there would strand the shares owed
+      // to them. Disconnecting a node left over from before is still allowed.
+      if (settlementOf(trip) !== "own" && key !== null) {
+        throw new HttpError(409, "HUB_TAB", "This tab settles through the hub's Fiber nodes. To use your own node, start a tab where everyone uses their own node.");
+      }
       const owedOpenDirect = store.pendingPaymentsForTrip(trip.id).some((p) => p.mode === "direct" && store.obligation(p.obligationId)?.toMemberId === member.id);
       if (owedOpenDirect && key !== member.fiberPubkey) throw new HttpError(409, "OPEN_INVOICE", "You have an open invoice from your current node. Cancel it or wait for it to be paid first.");
+      // In an own-node tab, the people who owe you can only pay you on a connected node.
+      if (settlementOf(trip) === "own" && key === null && store.obligations(trip.id).some((o) => o.status === "open" && o.toMemberId === member.id)) {
+        throw new HttpError(409, "OWED_SHARES", "People still owe you in this tab, and they can only pay you on a connected node. Switch to another node instead, or disconnect once you're paid.");
+      }
       if (key !== member.fiberPubkey) store.append(trip.id, [{ type: "MemberPubkeySet", memberId: member.id, fiberPubkey: key }]);
       return { member: publicMember(store.member(member.id)!) };
     });
@@ -366,6 +385,29 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
     api.post<{ Params: { tripId: string; paymentId: string } }>("/api/trips/:tripId/payments/:paymentId/cancel", strict, async (req) => {
       const { member, trip } = authTrip(req, req.params.tripId);
       return { payment: payments.cancelDirect(trip, member, req.params.paymentId) };
+    });
+
+    // ---- operator routes (bearer token) ----
+
+    const opsKey = opts.opsToken && opts.opsToken.length >= 32 ? Buffer.from(sha256(opts.opsToken)) : null;
+    const authOps = (req: FastifyRequest) => {
+      const m = /^Bearer\s+(\S+)$/.exec(req.headers.authorization ?? "");
+      if (!opsKey || !m || !timingSafeEqual(Buffer.from(sha256(m[1])), opsKey)) throw new HttpError(401, "UNAUTHORIZED", "Operator token required.");
+    };
+
+    /** Payments flagged as stuck and payments that overpaid a share: what the operator must look at. */
+    api.get("/api/ops/attention", async (req) => {
+      authOps(req);
+      return store.attention();
+    });
+
+    /** Archive a tab (for example a test tab): it can no longer be joined and leaves the public counts. */
+    api.post<{ Params: { tripId: string } }>("/api/ops/trips/:tripId/archive", async (req) => {
+      authOps(req);
+      const trip = store.trip(req.params.tripId);
+      if (!trip) throw new HttpError(404, "NOT_FOUND", "Trip not found.");
+      if (!trip.archivedAt) store.append(trip.id, [{ type: "TripArchived", tripId: trip.id, at: now() }]);
+      return { trip: store.trip(trip.id) };
     });
 
     /** Leave a tab. Only allowed when nothing is open to or from you, so no debt is orphaned. */
@@ -400,7 +442,7 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
   return Object.assign(app, { payments });
 }
 
-/** §8: settle or fail payments left pending (e.g. after a crash). Kept for scripts and tests. */
+/** §8: settle or fail payments left pending (e.g. after a crash), outside a running hub (tests). */
 export function sweepPending(store: Store, port: FiberPort, opts: PaymentOptions = {}): Promise<number> {
   const quiet = { warn: () => {}, info: () => {} };
   return new PaymentEngine(store, port, quiet, opts).sweep();

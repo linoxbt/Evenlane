@@ -1,0 +1,156 @@
+// Partial payments, spending limits shown to people, stuck-payment alerts, operator routes.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { FiberPort, FiberPayResult } from "@evenlane/fiber-port";
+import { FakeFiberPort } from "../../../packages/fiber-port/test/fake-port.ts";
+import { buildApp, type AppOptions } from "../src/app.ts";
+import { Store } from "../src/store.ts";
+import { makeAlert } from "../src/alerts.ts";
+import type { AlertKind } from "../src/payments.ts";
+
+const OPS = "o".repeat(40);
+
+function setup(port: FiberPort = new FakeFiberPort(), extra: Partial<AppOptions> = {}) {
+  const store = new Store(":memory:");
+  const alerts: { kind: AlertKind; info: Record<string, unknown> }[] = [];
+  const app = buildApp({ store, port, pollMs: 2, pollTimeoutMs: 40, payRespondWithinMs: 500, opsToken: OPS, alert: (kind, info) => alerts.push({ kind, info }), ...extra });
+  const call = async (method: string, url: string, body?: unknown, token?: string) => {
+    const res = await app.inject({ method: method as any, url, payload: body as any, headers: token ? { authorization: `Bearer ${token}` } : {} });
+    return { status: res.statusCode, body: res.body ? (res.json() as any) : null };
+  };
+  return { store, app, call, alerts };
+}
+
+async function tab(call: ReturnType<typeof setup>["call"], total = "1000") {
+  const a = await call("POST", "/api/trips", { name: "T", displayName: "Ada" });
+  const b = await call("POST", "/api/trips/join", { joinCode: a.body.trip.joinCode, displayName: "Bao" });
+  const tripId = a.body.trip.id;
+  await call("POST", `/api/trips/${tripId}/receipts`, { totalMinor: total, memo: "Secret dinner at Ana's", splitMode: "equal" }, a.body.token);
+  const v = await call("GET", `/api/trips/${tripId}`, undefined, b.body.token);
+  const ob = v.body.obligations.find((o: any) => o.fromMemberId === b.body.member.id);
+  return { tripId, ada: a.body, bao: b.body, ob, payUrl: `/api/trips/${tripId}/obligations/${ob.id}/pay` };
+}
+
+test("a share can be paid in parts; each part settles only itself", async () => {
+  const s = setup();
+  const t = await tab(s.call); // Bao owes 500
+  const one = await s.call("POST", t.payUrl, { expectedAmountMinor: "500", amountMinor: "200" }, t.bao.token);
+  assert.equal(one.status, 200, JSON.stringify(one.body));
+  assert.equal(one.body.payment.amountMinor, "200");
+  let ob = s.store.obligation(t.ob.id)!;
+  assert.equal(ob.status, "open");
+  assert.equal(ob.settledMinor, "200");
+  // The person must confirm what is left now; the old figure is refused.
+  assert.equal((await s.call("POST", t.payUrl, { expectedAmountMinor: "500", amountMinor: "300" }, t.bao.token)).body.error, "AMOUNT_CHANGED");
+  assert.equal((await s.call("POST", t.payUrl, { expectedAmountMinor: "300", amountMinor: "301" }, t.bao.token)).body.error, "AMOUNT_TOO_HIGH");
+  assert.equal((await s.call("POST", t.payUrl, { amountMinor: "0" }, t.bao.token)).body.error, "BAD_AMOUNT");
+  const two = await s.call("POST", t.payUrl, { expectedAmountMinor: "300" }, t.bao.token); // the rest
+  assert.equal(two.body.payment.amountMinor, "300");
+  ob = s.store.obligation(t.ob.id)!;
+  assert.equal(ob.status, "paid");
+  // The invoice names no receipt: it is public to anyone holding it.
+  for (const p of s.store.payments(t.tripId)) assert.ok(!/dinner|Ana/i.test(JSON.stringify(p)));
+  const before = s.store.snapshot();
+  s.store.rebuildProjection();
+  assert.deepEqual(s.store.snapshot(), before);
+});
+
+test("spending limits are shown to people and say how much can be paid now", async () => {
+  const s = setup(new FakeFiberPort(), { tripDailyCapMinor: 300n, maxPaymentMinor: 250n });
+  const t = await tab(s.call);
+  const v = await s.call("GET", `/api/trips/${t.tripId}`, undefined, t.bao.token);
+  assert.deepEqual(v.body.limits, { maxPaymentMinor: "250", tabLeftTodayMinor: "300", hubLeftTodayMinor: null });
+  const big = await s.call("POST", t.payUrl, { amountMinor: "500" }, t.bao.token);
+  assert.equal(big.body.error, "PAYMENT_TOO_LARGE");
+  assert.match(big.body.message, /in parts/);
+  assert.equal((await s.call("POST", t.payUrl, { amountMinor: "250" }, t.bao.token)).status, 200);
+  const over = await s.call("POST", t.payUrl, { amountMinor: "100" }, t.bao.token);
+  assert.equal(over.body.error, "TAB_BUDGET");
+  assert.match(over.body.message, /0\.0000005 CKB more today/);
+  assert.equal((await s.call("POST", t.payUrl, { amountMinor: "50" }, t.bao.token)).status, 200);
+});
+
+test("a payment the node keeps reporting in flight is flagged, alerted once, and listed for the operator", async () => {
+  const port: FiberPort = {
+    mode: "live",
+    checkRoute: async () => {},
+    createInvoice: async () => ({ invoiceAddress: "fibt1", paymentHash: "0x" + "1".repeat(64) }),
+    payInvoice: async () => ({ paymentHash: "0x" + "1".repeat(64), status: "pending", feeMinor: null, error: null }) as FiberPayResult,
+    getPayment: async (i) => ({ paymentHash: i.paymentHash, status: "pending", feeMinor: null, error: null }) as FiberPayResult,
+  };
+  const s = setup(port, { stuckAfterMs: 0, pollTimeoutMs: 5 });
+  const t = await tab(s.call);
+  const r = await s.call("POST", t.payUrl, {}, t.bao.token);
+  await s.app.payments.drain(1000);
+  await s.app.payments.sweep();
+  await s.app.payments.sweep();
+  const p = s.store.payment(r.body.payment.id)!;
+  assert.equal(p.status, "pending");
+  assert.equal(p.needsOperator, true);
+  assert.equal(s.alerts.filter((a) => a.kind === "payment_stuck").length, 1);
+  assert.equal((await s.call("GET", "/api/ops/attention")).status, 401);
+  assert.equal((await s.call("GET", "/api/ops/attention", undefined, "wrong".repeat(10))).status, 401);
+  const att = await s.call("GET", "/api/ops/attention", undefined, OPS);
+  assert.deepEqual(att.body.stuck.map((x: any) => x.id), [p.id]);
+});
+
+test("two sweeps at once do not double up", async () => {
+  let calls = 0;
+  const port: FiberPort = {
+    mode: "live",
+    checkRoute: async () => {},
+    createInvoice: async () => ({ invoiceAddress: "fibt1", paymentHash: "0x" + "2".repeat(64) }),
+    payInvoice: async () => ({ paymentHash: "0x" + "2".repeat(64), status: "pending", feeMinor: null, error: null }) as FiberPayResult,
+    getPayment: async (i) => {
+      calls++;
+      await new Promise((r) => setTimeout(r, 20));
+      return { paymentHash: i.paymentHash, status: "pending", feeMinor: null, error: null } as FiberPayResult;
+    },
+  };
+  const s = setup(port, { pollTimeoutMs: 1 });
+  const t = await tab(s.call);
+  await s.call("POST", t.payUrl, {}, t.bao.token);
+  await s.app.payments.drain(1000);
+  calls = 0;
+  await Promise.all([s.app.payments.sweep(), s.app.payments.sweep(), s.app.payments.sweep()]);
+  assert.equal(calls, 1);
+});
+
+test("the operator can archive a test tab: it leaves the public counts and can no longer be joined", async () => {
+  const s = setup();
+  const t = await tab(s.call);
+  const before = (await s.call("GET", "/api/stats")).body;
+  assert.equal(before.tabs, 1);
+  assert.equal((await s.call("POST", `/api/ops/trips/${t.tripId}/archive`)).status, 401);
+  assert.equal((await s.call("POST", `/api/ops/trips/${t.tripId}/archive`, {}, OPS)).status, 200);
+  s.store.stats(); // the stats route caches for 10 s; read the store directly
+  assert.equal(s.store.stats().tabs, 0);
+  assert.equal(s.store.stats().people, 0);
+  const code = s.store.trip(t.tripId)!.joinCode;
+  assert.equal((await s.call("POST", "/api/trips/join", { joinCode: code, displayName: "Cho" })).status, 404);
+});
+
+test("people see plain messages for bad input", async () => {
+  const s = setup();
+  const r = await s.call("POST", "/api/trips", { name: "T", displayName: "   " });
+  assert.equal(r.status, 400);
+  assert.equal(r.body.message, "Enter your name.");
+});
+
+test("alerts go to the webhook as JSON with text for Slack and content for Discord, once per hour per payment", async () => {
+  const sent: any[] = [];
+  const log = { warn: () => {} };
+  const alert = makeAlert({ webhookUrl: "https://hooks.example/x", log, fetchImpl: (async (_u: any, init: any) => { sent.push(JSON.parse(init.body)); return new Response("ok"); }) as typeof fetch });
+  alert("payment_stuck", { paymentId: "p1", minutes: 31 });
+  alert("payment_stuck", { paymentId: "p1", minutes: 32 });
+  alert("payment_stuck", { paymentId: "p2", minutes: 31 });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(sent.length, 2);
+  assert.match(sent[0].text, /unresolved/);
+  assert.equal(sent[0].content, sent[0].text);
+  assert.equal(sent[0].paymentId, "p1");
+  // A plain-http URL is refused: alerts are only logged then.
+  const none: any[] = [];
+  makeAlert({ webhookUrl: "http://insecure", log, fetchImpl: (async () => { none.push(1); return new Response(""); }) as typeof fetch })("overpaid", { paymentId: "x" });
+  assert.equal(none.length, 0);
+});

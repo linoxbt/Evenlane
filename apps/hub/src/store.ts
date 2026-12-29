@@ -103,6 +103,11 @@ export class Store {
         this.putMember({ ...m, fiberPubkey: e.fiberPubkey });
         return;
       }
+      case "TripArchived": {
+        const t = this.trip(e.tripId);
+        if (t && !t.archivedAt) this.q("UPDATE trips SET data = ? WHERE id = ?").run(JSON.stringify({ ...t, archivedAt: e.at }), t.id);
+        return;
+      }
       case "MemberLeft": {
         const m = this.mustMember(e.memberId);
         if (!m.leftAt) this.putMember({ ...m, leftAt: e.at });
@@ -132,14 +137,18 @@ export class Store {
         const p = this.mustPayment(e.paymentId);
         if (p.status === "succeeded") return; // repeated answer: nothing to do
         const o = this.mustObligation(p.obligationId);
-        const fits = o.status === "open" && remaining(o) === BigInt(p.amountMinor);
-        // A payment that really happened is always recorded as succeeded. It settles the obligation
-        // only if it matches what is still owed; otherwise it is kept as an overpayment to resolve by hand.
+        // A payment that really happened is always recorded as succeeded. It settles as much of the
+        // share as is still owed (all of a partial payment, usually); anything beyond that is kept as an
+        // overpayment for the two people to settle by hand.
+        const paid = BigInt(p.amountMinor);
+        const left = o.status === "open" ? remaining(o) : 0n;
+        const applied = paid < left ? paid : left;
+        const excess = paid - applied;
         this.putPayment({
           ...p, status: "succeeded", paymentHash: e.paymentHash, feeMinor: e.feeMinor, needsOperator: false, ...(e.at ? { settledAt: e.at } : {}), ...(e.preimage ? { preimage: e.preimage } : {}), ...(e.by ? { proofBy: e.by } : {}),
-          error: fits ? null : "OVERPAID: this share was already settled when the payment completed; settle the difference by hand.",
+          error: excess > 0n ? `OVERPAID: ${excess} shannons more than was left on this share; settle the difference by hand.` : null,
         });
-        if (fits) this.putObligation(settle(o, p.amountMinor));
+        if (applied > 0n) this.putObligation(settle(o, applied.toString()));
         return;
       }
       case "PaymentFailed": {
@@ -218,18 +227,31 @@ export class Store {
   }
   pendingPaymentsForTrip(tripId: string) { return this.many<Payment>("SELECT data FROM payments WHERE trip_id = ? AND status = 'pending' ORDER BY seq", tripId); }
 
-  /** Public network figures for the landing page: counts and the latest settled payments, no names. */
-  stats(recent = 6) {
+  /**
+   * Public network figures for the landing page: counts and the latest settled payments, no names.
+   * Archived tabs (test tabs the operator removed) are left out of the counts; their payments, which
+   * really moved money, still count.
+   */
+  stats(recent = 20) {
     const n = (sql: string) => Number((this.q(sql).get() as { n: number }).n);
+    const live = "trip_id IN (SELECT id FROM trips WHERE json_extract(data, '$.archivedAt') IS NULL)";
     const done = this.many<Payment>("SELECT data FROM payments WHERE status = 'succeeded' ORDER BY seq DESC");
     const settled = done.reduce((a, p) => a + BigInt(p.amountMinor), 0n);
     return {
-      tabs: n("SELECT COUNT(*) AS n FROM trips"),
-      people: n("SELECT COUNT(*) AS n FROM members WHERE json_extract(data, '$.leftAt') IS NULL"),
-      receipts: n("SELECT COUNT(*) AS n FROM receipts"),
+      tabs: n("SELECT COUNT(*) AS n FROM trips WHERE json_extract(data, '$.archivedAt') IS NULL"),
+      people: n(`SELECT COUNT(*) AS n FROM members WHERE json_extract(data, '$.leftAt') IS NULL AND ${live}`),
+      receipts: n(`SELECT COUNT(*) AS n FROM receipts WHERE ${live}`),
       payments: done.length,
       settledMinor: settled.toString(),
-      recent: done.slice(0, recent).map((p) => ({ paymentHash: p.paymentHash, amountMinor: p.amountMinor, feeMinor: p.feeMinor, at: p.settledAt ?? p.createdAt })),
+      recent: done.slice(0, recent).map((p) => ({ paymentHash: p.paymentHash, amountMinor: p.amountMinor, feeMinor: p.feeMinor, at: p.settledAt ?? p.createdAt, proofBy: p.proofBy ?? null })),
+    };
+  }
+
+  /** What an operator should look at: payments flagged as stuck, and payments that overpaid a share. */
+  attention() {
+    return {
+      stuck: this.many<Payment>("SELECT data FROM payments WHERE status = 'pending' AND json_extract(data, '$.needsOperator') = 1 ORDER BY seq"),
+      overpaid: this.many<Payment>("SELECT data FROM payments WHERE status = 'succeeded' AND json_extract(data, '$.error') LIKE 'OVERPAID%' ORDER BY seq"),
     };
   }
 

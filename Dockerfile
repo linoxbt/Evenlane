@@ -1,5 +1,5 @@
-# Evenlane hub + web in one container. With EVENLANE_RUN_NODES=1 (the hosted demo) it also
-# runs the two demo Fiber testnet nodes (fnn v0.10.1, which needs glibc 2.39: Debian trixie).
+# Evenlane hub + web. The same image runs the two demo Fiber testnet nodes as a separate service
+# (EVENLANE_ROLE=nodes) or, with EVENLANE_RUN_NODES=1, next to the hub (fnn v0.10.1 needs glibc 2.39: Debian trixie).
 # Pinned by tag and digest so a rebuild gets the same base image.
 ARG NODE_IMAGE=node:22.24.0-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1
 
@@ -35,9 +35,10 @@ COPY apps/hub/src apps/hub/src
 COPY --from=build /app/apps/web/dist apps/web/dist
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY bin/fnn-v0.10.1-linux-x86_64.gz /tmp/fnn.gz
-RUN gunzip -c /tmp/fnn.gz > /usr/local/bin/fnn && rm /tmp/fnn.gz && chmod 0755 /usr/local/bin/fnn && fnn --version
-COPY scripts/node-bundle.mjs scripts/fiber-transfer.mjs scripts/s3-put.mjs scripts/
-COPY deploy/nodes.bundle.enc deploy/nodes.bundle.enc
+# The committed fnn v0.10.1 binary, checked so a swapped file cannot be built in.
+RUN echo "c874b65573f09e3c62a42ce141651ea85ad2e4eda28056f80ee859d8a4cd1cbd  /tmp/fnn.gz" | sha256sum -c - \
+ && gunzip -c /tmp/fnn.gz > /usr/local/bin/fnn && rm /tmp/fnn.gz && chmod 0755 /usr/local/bin/fnn && fnn --version
+COPY scripts/node-bundle.mjs scripts/fiber-transfer.mjs scripts/s3-put.mjs scripts/resolve-payment.ts scripts/
 COPY scripts/docker-entrypoint.sh /usr/local/bin/evenlane-entrypoint
 COPY scripts/supervise-live.sh /usr/local/bin/evenlane-supervise
 RUN chmod 0755 /usr/local/bin/evenlane-entrypoint /usr/local/bin/evenlane-supervise && mkdir -p /data && chown node:node /data

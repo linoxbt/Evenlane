@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, getToken } from "../api.ts";
-import { ErrorLine, Icon, errMsg } from "../ui.tsx";
+import { ErrorLine, Icon, errMsg, usePageTitle } from "../ui.tsx";
 
 // Join with a typed code (/join). Invite links go to /j/:code instead.
 export default function JoinCode() {
+  usePageTitle("Join with a code");
   const nav = useNavigate();
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
@@ -16,10 +17,12 @@ export default function JoinCode() {
     setBusy(true);
     setError(null);
     try {
-      // Already in this tab on this device? Open it instead of joining twice.
-      const preview = await api.joinPreview(code);
+      // Already in this tab on this device? Open it instead of joining twice. An own-node tab asks
+      // for the node key on its invite page.
+      const preview = await api.joinPreview(code.trim());
       if (getToken(preview.tripId)) return nav(`/t/${preview.tripId}`);
-      const r = await api.joinTrip(code, name);
+      if (preview.settlement === "own") return nav(`/j/${encodeURIComponent(code.trim().toUpperCase())}`);
+      const r = await api.joinTrip(code.trim(), name.trim());
       nav(`/t/${r.trip.id}`);
     } catch (err) {
       setError(errMsg(err));
@@ -31,7 +34,7 @@ export default function JoinCode() {
     <section className="card invite page-form">
       <span className="invite-ico"><Icon name="users" size={22} /></span>
       <p className="eyebrow">Join a tab</p>
-      <h2 className="big">Join with a code</h2>
+      <h1 className="big">Join with a code</h1>
       <p className="muted">Ask the organizer for the tab's code, or just open the link they sent.</p>
       <form onSubmit={join} className="form">
         <label>

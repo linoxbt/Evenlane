@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "./api.ts";
-import { Icon, Notice, type Health } from "./ui.tsx";
+import { Icon, Notice, usePageTitle, type Health } from "./ui.tsx";
 
 // Each page is its own module and its own bundle chunk, loaded only when visited.
 const Landing = lazy(() => import("./pages/Landing.tsx"));
@@ -31,6 +31,8 @@ const MENU: { to: string; label: string; icon: Parameters<typeof Icon>[0]["name"
 export function App() {
   const [health, setHealth] = useState<Health | null>(null);
   const [menu, setMenu] = useState(false);
+  const menuBtn = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const loc = useLocation();
   const wide = WIDE.has(loc.pathname);
   useEffect(() => {
@@ -41,9 +43,19 @@ export function App() {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
     setMenu(false);
   }, [loc.pathname]);
+  // A closed menu takes no focus and no clicks (React 18 has no inert prop, so set the attribute).
+  useEffect(() => {
+    panel.current?.toggleAttribute("inert", !menu);
+  }, [menu]);
   useEffect(() => {
     if (!menu) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenu(false);
+    // Focus moves into the menu; Escape closes it and gives focus back to the menu button.
+    panel.current?.querySelector<HTMLElement>(".menu-close")?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setMenu(false);
+      menuBtn.current?.focus({ preventScroll: true });
+    };
     window.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
     return () => {
@@ -73,17 +85,26 @@ export function App() {
               Launch app
             </Link>
           )}
-          <button type="button" className="menu-btn" aria-label={menu ? "Close menu" : "Open menu"} aria-expanded={menu} aria-controls="site-menu" onClick={() => setMenu(!menu)}>
+          <button type="button" ref={menuBtn} className="menu-btn" aria-label={menu ? "Close menu" : "Open menu"} aria-expanded={menu} aria-controls="site-menu" onClick={() => setMenu(!menu)}>
             <Icon name={menu ? "close" : "menu"} size={22} />
           </button>
         </div>
       </header>
 
       <div className={`menu-backdrop ${menu ? "on" : ""}`} onClick={() => setMenu(false)} aria-hidden />
-      <aside id="site-menu" className={`menu-panel ${menu ? "on" : ""}`} aria-hidden={!menu} aria-label="Site menu">
+      <aside id="site-menu" ref={panel} className={`menu-panel ${menu ? "on" : ""}`} aria-hidden={!menu} aria-label="Site menu">
         <div className="menu-head">
           <span className="eyebrow">Menu</span>
-          <button type="button" className="menu-close" aria-label="Close menu" tabIndex={menu ? 0 : -1} onClick={() => setMenu(false)}>
+          <button
+            type="button"
+            className="menu-close"
+            aria-label="Close menu"
+            tabIndex={menu ? 0 : -1}
+            onClick={() => {
+              setMenu(false);
+              menuBtn.current?.focus({ preventScroll: true });
+            }}
+          >
             <Icon name="close" />
           </button>
         </div>
@@ -118,7 +139,7 @@ export function App() {
             <Route path="/network" element={<Network />} />
             <Route path="/faq" element={<Faq />} />
             <Route path="/proof/:hash" element={<Proof />} />
-            <Route path="*" element={<Notice title="Nothing here">That page doesn't exist. <Link to="/app">Open the app</Link>.</Notice>} />
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>
       </main>
@@ -147,11 +168,11 @@ export function App() {
               <a href="https://www.nervos.org" target="_blank" rel="noreferrer">Nervos CKB</a>
             </div>
           </div>
-          <p className="foot-note">Runs on CKB testnet: real Fiber payments, no real money. The server drives two Evenlane Fiber nodes on your behalf; guests pay the organizer.</p>
+          <p className="foot-note">Runs on CKB testnet: real Fiber payments, no real money. Each tab either settles over the hub's two Fiber nodes (no setup) or has everyone pay from their own node, with Evenlane never holding the money.</p>
         </footer>
       ) : (
         <footer className="foot">
-          Every share settles as a real Fiber payment over a CKB testnet channel. Guests pay the organizer; testnet CKB only, so no real money.
+          Every share settles as a real Fiber payment on CKB testnet, over the hub's nodes or your own. Testnet CKB only, so no real money.
         </footer>
       )}
     </div>
@@ -160,10 +181,21 @@ export function App() {
 
 function ModeBadge({ health }: { health: Health | null }) {
   if (!health) return null;
+  const net = health.network === "mainnet" ? "mainnet" : "testnet";
+  const text = `Live on CKB ${net}`;
   return (
-    <span className="mode live" title="Payments go over real Fiber channels on CKB testnet">
-      <span className="dot" />
-      <span className="mode-text">LIVE · testnet</span>
+    <span className="mode live" role="status" aria-label={text} title={`Payments go over real Fiber channels on CKB ${net}`}>
+      <span className="dot" aria-hidden />
+      <span className="mode-text" aria-hidden>LIVE · {net}</span>
     </span>
+  );
+}
+
+function NotFound() {
+  usePageTitle("Page not found");
+  return (
+    <Notice title="Nothing here">
+      That page doesn't exist. <Link to="/app">Open the app</Link>.
+    </Notice>
   );
 }

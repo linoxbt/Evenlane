@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatMinor } from "@evenlane/ledger";
 import { ApiError } from "./api.ts";
 
@@ -7,6 +7,8 @@ export type Health = { fiberMode: "live"; network: string; settlement?: "organiz
 // ---------------- helpers ----------------
 
 export const ckb = (minor: string) => `${formatMinor(minor)} CKB`;
+/** 2000000000 -> "20", 550000000 -> "5.5": for amounts people type or read in a sentence. */
+export const plainCkb = (minor: string) => formatMinor(minor).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
 export const short = (s: string, head = 10, tail = 8) => (s.length > head + tail + 1 ? `${s.slice(0, head)}…${s.slice(-tail)}` : s);
 
 export const ICONS: Record<string, ReactNode> = {
@@ -157,6 +159,72 @@ export function Notice({ title, children }: { title: string; children: ReactNode
   );
 }
 
+/** Sets the browser tab title for a page. */
+export function usePageTitle(title: string | null | undefined) {
+  useEffect(() => {
+    document.title = title ? `${title} · Evenlane` : "Evenlane: split group costs, settle over Fiber";
+  }, [title]);
+}
+
+/** A Fiber node key: 66 hex characters starting 02 or 03, without 0x (spaces and 0x are tolerated). */
+export const cleanNodeKey = (s: string) => s.trim().replace(/^0x/i, "").toLowerCase();
+export const isNodeKey = (s: string) => /^0[23][0-9a-f]{64}$/.test(cleanNodeKey(s));
+
 export const errMsg = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : "Something went wrong.");
 /** Stored payment errors look like "CODE: sentence"; show the sentence. */
 export const friendlyError = (s: string) => s.replace(/^[A-Z_]+:\s*/, "");
+
+/**
+ * A bottom sheet dialog: focus moves into it and stays there, Escape or the backdrop closes it, and
+ * focus goes back to what opened it.
+ */
+export function Sheet({ label, onClose, closeLabel = "Close", children }: { label: string; onClose: () => void; closeLabel?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const box = ref.current!;
+    const focusables = () => [...box.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')];
+    (box.querySelector<HTMLElement>("[autofocus]") ?? box.querySelector<HTMLElement>("h2") ?? box).focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close.current();
+      } else if (e.key === "Tab") {
+        const f = focusables();
+        if (!f.length) return;
+        const first = f[0]!, last = f[f.length - 1]!;
+        if (e.shiftKey && (document.activeElement === first || !box.contains(document.activeElement))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+      if (opener && document.contains(opener)) opener.focus({ preventScroll: true });
+    };
+  }, []);
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-label={label} ref={ref} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grip" aria-hidden />
+        <div className="sheet-head">
+          <h2 tabIndex={-1}>{label}</h2>
+          <button type="button" className="btn ghost small" onClick={onClose}>
+            {closeLabel}
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}

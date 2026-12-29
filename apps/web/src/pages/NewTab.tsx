@@ -1,22 +1,30 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import type { Settlement } from "@evenlane/shared";
 import { api } from "../api.ts";
-import { ErrorLine, Icon, errMsg } from "../ui.tsx";
+import { ErrorLine, Icon, cleanNodeKey, errMsg, isNodeKey, usePageTitle } from "../ui.tsx";
 
 // Start a new tab (/new). The person who starts it is its organizer.
 export default function NewTab() {
+  usePageTitle("Start a tab");
   const nav = useNavigate();
   const [tripName, setTripName] = useState("");
   const [name, setName] = useState("");
+  const [settlement, setSettlement] = useState<Settlement>("hub");
+  const [nodeKey, setNodeKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function create(e: FormEvent) {
     e.preventDefault();
+    if (settlement === "own" && nodeKey.trim() && !isNodeKey(nodeKey)) {
+      setError("A node key is the 66-character pubkey from node_info (it starts with 02 or 03).");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const r = await api.createTrip(tripName, name);
+      const r = await api.createTrip(tripName.trim(), name.trim(), settlement, settlement === "own" && nodeKey.trim() ? cleanNodeKey(nodeKey) : undefined);
       nav(`/t/${r.trip.id}`);
     } catch (err) {
       setError(errMsg(err));
@@ -28,8 +36,8 @@ export default function NewTab() {
     <section className="card invite page-form">
       <span className="invite-ico"><Icon name="receipt" size={22} /></span>
       <p className="eyebrow">New tab</p>
-      <h2 className="big">Start a tab</h2>
-      <p className="muted">Name the trip, then send the link to your group. You'll be the organizer: friends settle their shares with you.</p>
+      <h1 className="big">Start a tab</h1>
+      <p className="muted">Name the trip, then send the link to your group. You'll be the organizer.</p>
       <form onSubmit={create} className="form">
         <label>
           What's it for?
@@ -39,6 +47,29 @@ export default function NewTab() {
           Your name
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada" required maxLength={40} autoComplete="given-name" />
         </label>
+        <fieldset className="choice">
+          <legend>How will people pay?</legend>
+          <label className={`choice-opt ${settlement === "hub" ? "on" : ""}`}>
+            <input type="radio" name="settlement" value="hub" checked={settlement === "hub"} onChange={() => setSettlement("hub")} />
+            <span>
+              <b>Try it now, no setup</b>
+              <span className="small muted">Payments go over the demo's two testnet Fiber nodes. Guests split receipts with you, the organizer.</span>
+            </span>
+          </label>
+          <label className={`choice-opt ${settlement === "own" ? "on" : ""}`}>
+            <input type="radio" name="settlement" value="own" checked={settlement === "own"} onChange={() => setSettlement("own")} />
+            <span>
+              <b>Everyone uses their own Fiber node</b>
+              <span className="small muted">Each person is paid on their own node and pays from it. Evenlane never holds the money; it checks invoices and payment secrets. Anyone can owe anyone.</span>
+            </span>
+          </label>
+        </fieldset>
+        {settlement === "own" && (
+          <label>
+            <span>Your node key<span className="hint">(optional now, needed to be paid)</span></span>
+            <input value={nodeKey} onChange={(e) => setNodeKey(e.target.value)} placeholder="02… or 03… (66 characters, from node_info)" className="mono" spellCheck={false} autoCapitalize="off" />
+          </label>
+        )}
         <button className="btn primary" disabled={busy}>{busy ? "Creating…" : "Create tab"}</button>
       </form>
       <ErrorLine error={error} />

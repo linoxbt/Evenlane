@@ -1,4 +1,4 @@
-// Direct (non-custodial) payments: the creditor's own node invoices, the debtor's own node pays,
+// Own-node tabs (non-custodial): the creditor's own node invoices, the debtor's own node pays,
 // and the hub only checks the invoice and the payment secret.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,9 +19,10 @@ function setup(opts: { settlement?: "organizer" | "any" } = {}) {
   return { port, store, call };
 }
 
-/** Ada (organizer) connects her node; Bao owes her 1 CKB. */
+/** An own-node tab: Ada (organizer) connects her node; Bao owes her 1 CKB. */
 async function tab(s: ReturnType<typeof setup>) {
-  const c = await s.call("POST", "/api/trips", { name: "T", displayName: "Ada" });
+  const c = await s.call("POST", "/api/trips", { name: "T", displayName: "Ada", settlement: "own" });
+  assert.equal(c.body.trip.settlement, "own");
   const t = c.body.trip.id;
   const b = await s.call("POST", "/api/trips/join", { joinCode: c.body.trip.joinCode, displayName: "Bao" });
   const set = await s.call("POST", `/api/trips/${t}/members/me/fiber-node`, { fiberPubkey: ADA_NODE }, c.body.token);
@@ -37,7 +38,8 @@ test("a share owed to someone with their own node settles node to node, with the
   // The hub's own nodes are not used for this share.
   const viaHub = await s.call("POST", `/api/trips/${t}/obligations/${ob.id}/pay`, {}, bao);
   assert.equal(viaHub.status, 409);
-  assert.equal(viaHub.body.error, "DIRECT_SHARE");
+  assert.equal(viaHub.body.error, "OWN_NODES");
+  assert.equal(s.store.payments(t).length, 0);
 
   const inv = s.port.issue("100000000", ADA_NODE); // Ada's node makes the invoice and keeps the secret
   assert.equal((await s.call("POST", `/api/trips/${t}/obligations/${ob.id}/invoice`, { invoice: inv.invoiceAddress }, bao)).body.error, "NOT_CREDITOR");
@@ -69,7 +71,7 @@ test("invoices that don't match the share, the network or the connected node are
   const s = setup();
   const { t, ada, ob } = await tab(s);
   const post = (invoice: string) => s.call("POST", `/api/trips/${t}/obligations/${ob.id}/invoice`, { invoice }, ada);
-  assert.equal((await post(s.port.issue("99", ADA_NODE).invoiceAddress)).body.error, "AMOUNT_MISMATCH");
+  assert.equal((await post(s.port.issue("100000001", ADA_NODE).invoiceAddress)).body.error, "AMOUNT_MISMATCH");
   assert.equal((await post(s.port.issue("100000000", "03" + "ee".repeat(32)).invoiceAddress)).body.error, "NOT_YOUR_NODE");
   assert.equal((await post("fibt1nosuchinvoice00000000000")).body.error, "BAD_INVOICE");
   const good = s.port.issue("100000000", ADA_NODE).invoiceAddress;
@@ -92,16 +94,60 @@ test("a cancelled invoice that was paid anyway still settles when the secret is 
   assert.equal((await s.call("GET", `/api/trips/${t}`, undefined, bao)).body.obligations[0].status, "paid");
 });
 
-test("organizer mode lets guests owe a guest who has their own node", async () => {
+test("organizer mode limits guests in hub tabs only; own-node tabs let anyone owe anyone", async () => {
+  const s = setup({ settlement: "organizer" });
+  for (const settlement of ["hub", "own"] as const) {
+    const c = await s.call("POST", "/api/trips", { name: "T", displayName: "Ada", settlement });
+    const t = c.body.trip.id;
+    const b = await s.call("POST", "/api/trips/join", { joinCode: c.body.trip.joinCode, displayName: "Bao" });
+    const d = await s.call("POST", "/api/trips/join", { joinCode: c.body.trip.joinCode, displayName: "Cho" });
+    const receipt = { totalMinor: "300", memo: "x", splitMode: "equal", participants: [b.body.member.id, d.body.member.id] };
+    const r = await s.call("POST", `/api/trips/${t}/receipts`, receipt, b.body.token);
+    if (settlement === "hub") assert.equal(r.body.error, "GUEST_TO_GUEST");
+    else assert.equal(r.status, 201);
+  }
+});
+
+test("a hub tab never takes a member's node, so nobody is stranded", async () => {
   const s = setup({ settlement: "organizer" });
   const c = await s.call("POST", "/api/trips", { name: "T", displayName: "Ada" });
   const t = c.body.trip.id;
-  const b = await s.call("POST", "/api/trips/join", { joinCode: c.body.trip.joinCode, displayName: "Bao" });
-  const d = await s.call("POST", "/api/trips/join", { joinCode: c.body.trip.joinCode, displayName: "Cho" });
-  const receipt = { totalMinor: "300", memo: "x", splitMode: "equal", participants: [b.body.member.id, d.body.member.id] };
-  assert.equal((await s.call("POST", `/api/trips/${t}/receipts`, receipt, b.body.token)).body.error, "GUEST_TO_GUEST");
-  await s.call("POST", `/api/trips/${t}/members/me/fiber-node`, { fiberPubkey: "03" + "bb".repeat(32) }, b.body.token);
-  assert.equal((await s.call("POST", `/api/trips/${t}/receipts`, receipt, b.body.token)).status, 201);
+  const b = await s.call("POST", "/api/trips/join", { joinCode: c.body.trip.joinCode, displayName: "Bao", fiberPubkey: "03" + "bb".repeat(32) });
+  assert.equal(b.body.member.fiberPubkey, null);
+  assert.equal((await s.call("POST", `/api/trips/${t}/members/me/fiber-node`, { fiberPubkey: ADA_NODE }, c.body.token)).body.error, "HUB_TAB");
+  assert.equal((await s.call("POST", `/api/trips/${t}/obligations/x/invoice`, { invoice: s.port.issue("1", ADA_NODE).invoiceAddress }, c.body.token)).body.error, "HUB_TAB");
+});
+
+test("in an own-node tab, someone who is still owed cannot disconnect their node", async () => {
+  const s = setup();
+  const { t, ada } = await tab(s);
+  assert.equal((await s.call("POST", `/api/trips/${t}/members/me/fiber-node`, { fiberPubkey: null }, ada)).body.error, "OWED_SHARES");
+  // Switching to another node is fine while no invoice is open.
+  assert.equal((await s.call("POST", `/api/trips/${t}/members/me/fiber-node`, { fiberPubkey: "03" + "cc".repeat(32) }, ada)).status, 200);
+});
+
+test("an invoice for part of a share settles that part; the rest stays open", async () => {
+  const s = setup();
+  const { t, ada, bao, ob } = await tab(s);
+  const inv = s.port.issue("40000000", ADA_NODE);
+  const p = (await s.call("POST", `/api/trips/${t}/obligations/${ob.id}/invoice`, { invoice: inv.invoiceAddress }, ada)).body.payment;
+  assert.equal(p.amountMinor, "40000000");
+  await s.call("POST", `/api/trips/${t}/payments/${p.id}/proof`, { preimage: inv.preimage }, bao);
+  const v = await s.call("GET", `/api/trips/${t}`, undefined, bao);
+  assert.equal(v.body.obligations[0].status, "open");
+  assert.equal(v.body.obligations[0].settledMinor, "40000000");
+  assert.equal(v.body.limits, undefined); // own-node tabs have no hub limits
+});
+
+test("the proof page says when the person paid confirmed it, rather than the payer's node", async () => {
+  const s = setup();
+  const { t, ada, ob } = await tab(s);
+  const inv = s.port.issue("100000000", ADA_NODE);
+  const p = (await s.call("POST", `/api/trips/${t}/obligations/${ob.id}/invoice`, { invoice: inv.invoiceAddress }, ada)).body.payment;
+  await s.call("POST", `/api/trips/${t}/payments/${p.id}/proof`, { preimage: inv.preimage }, ada);
+  const proof = await s.call("GET", `/api/proof/${inv.paymentHash}`);
+  assert.equal(proof.body.proofBy, "payee");
+  assert.equal(proof.body.invoiceAddress, undefined);
 });
 
 test("a node can't be swapped while an invoice from it is open, and the key is validated", async () => {

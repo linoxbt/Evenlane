@@ -34,7 +34,7 @@ test("a settled payment stores the payer node's secret and serves a checkable pr
   assert.equal(p.payeePubkey, "02" + "fa".repeat(32));
   const proof = (await call("GET", `/api/proof/${p.paymentHash}`)).body;
   assert.equal("0x" + createHash("sha256").update(Buffer.from(proof.preimage.slice(2), "hex")).digest("hex"), proof.paymentHash);
-  assert.equal(proof.invoiceAddress, p.invoiceAddress);
+  assert.equal(proof.invoiceAddress, undefined); // the invoice carries a description; it is not published
   assert.equal(proof.custody, "hub");
   assert.equal((await call("GET", "/api/proof/0x" + "00".repeat(32))).status, 404);
   assert.equal((await call("GET", "/api/proof/nothex")).status, 400);

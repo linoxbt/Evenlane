@@ -1,4 +1,4 @@
-import type { Obligation, Payment, PublicMember, Receipt, Trip, TripView } from "@evenlane/shared";
+import type { Obligation, Payment, PublicMember, Receipt, Settlement, Trip, TripView } from "@evenlane/shared";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public body?: any) {
@@ -64,9 +64,9 @@ export function forget(tripId: string) {
 }
 
 type Joined = { trip: Trip; member: PublicMember; token: string };
-export type NetworkStats = { tabs: number; people: number; receipts: number; payments: number; settledMinor: string; recent: { paymentHash: string | null; amountMinor: string; feeMinor: string | null; at: string }[] };
-export type PaymentProof = { paymentHash: string; preimage: string | null; invoiceAddress: string | null; payeePubkey: string | null; amountMinor: string; feeMinor: string | null; settledAt: string | null; network: string; custody: "hub" | "member"; proofBy?: "payer" | "payee" | null };
-export type JoinPreview = { tripId: string; tripName: string; members: string[] };
+export type NetworkStats = { tabs: number; people: number; receipts: number; payments: number; settledMinor: string; recent: { paymentHash: string | null; amountMinor: string; feeMinor: string | null; at: string; proofBy?: "payer" | "payee" | null }[] };
+export type PaymentProof = { paymentHash: string; preimage: string | null; payeePubkey: string | null; amountMinor: string; feeMinor: string | null; settledAt: string | null; network: string; custody: "hub" | "member"; proofBy?: "payer" | "payee" | null };
+export type JoinPreview = { tripId: string; tripName: string; settlement?: Settlement; members: string[] };
 
 // Conditional loads: the hub answers 304 when the tab has not changed since the last load.
 const lastView = new Map<string, { etag: string; view: TripView }>();
@@ -75,13 +75,13 @@ export const api = {
   health: () => call<{ ok: boolean; fiberMode: "live"; network: string; settlement?: "organizer" | "any" }>("GET", "/health").then((r) => r.data),
   stats: () => call<NetworkStats>("GET", "/stats").then((r) => r.data),
   proof: (hash: string) => call<PaymentProof>("GET", `/proof/${encodeURIComponent(hash)}`).then((r) => r.data),
-  async createTrip(name: string, displayName: string) {
-    const { data } = await call<Joined>("POST", "/trips", { name, displayName, asset: { kind: "ckb", network: "testnet" } });
+  async createTrip(name: string, displayName: string, settlement: Settlement = "hub", fiberPubkey?: string) {
+    const { data } = await call<Joined>("POST", "/trips", { name, displayName, asset: { kind: "ckb", network: "testnet" }, settlement, ...(fiberPubkey ? { fiberPubkey } : {}) });
     remember(data.trip, data.member, data.token);
     return data;
   },
-  async joinTrip(joinCode: string, displayName: string) {
-    const { data } = await call<Joined>("POST", "/trips/join", { joinCode, displayName });
+  async joinTrip(joinCode: string, displayName: string, fiberPubkey?: string) {
+    const { data } = await call<Joined>("POST", "/trips/join", { joinCode, displayName, ...(fiberPubkey ? { fiberPubkey } : {}) });
     remember(data.trip, data.member, data.token);
     return data;
   },
@@ -99,10 +99,11 @@ export const api = {
   ) => call<{ receipt: Receipt; obligations: Obligation[] }>("POST", `/trips/${tripId}/receipts`, body, getToken(tripId)).then((r) => r.data),
   /**
    * Answers within ~20 s of the route check; a 202 means the payment is still going and should be polled.
-   * `expectedAmountMinor` is what the person confirmed: the hub refuses to charge anything else.
+   * `expectedAmountMinor` is what was left when the person opened the share (the hub refuses if it
+   * changed); `amountMinor` is how much of it to pay now (all of it when left out).
    */
-  pay: (tripId: string, obligationId: string, expectedAmountMinor: string) =>
-    call<{ payment: Payment }>("POST", `/trips/${tripId}/obligations/${obligationId}/pay`, { expectedAmountMinor }, getToken(tripId), { timeoutMs: 60_000 }),
+  pay: (tripId: string, obligationId: string, expectedAmountMinor: string, amountMinor?: string) =>
+    call<{ payment: Payment }>("POST", `/trips/${tripId}/obligations/${obligationId}/pay`, { expectedAmountMinor, ...(amountMinor ? { amountMinor } : {}) }, getToken(tripId), { timeoutMs: 60_000 }),
   payment: (tripId: string, paymentId: string) =>
     call<{ payment: Payment }>("GET", `/payments/${paymentId}`, undefined, getToken(tripId)).then((r) => r.data.payment),
   /** Connect (or, with null, disconnect) your own Fiber node. */

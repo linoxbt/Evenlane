@@ -74,10 +74,14 @@ test("exact split validation (§7.5)", () => {
   assert.equal(code(() => splitExact(10n, [{ memberId: ADA, amountMinor: "-1" }], members, ADA)), "BAD_MINOR");
 });
 
-test("settle pays full remaining only", () => {
+test("settle takes part or all of what is left, never more and never zero", () => {
   const [o] = twoReceipts();
-  assert.throws(() => settle(o, "1"), { code: "AMOUNT_MISMATCH" });
-  const p = settle(o, o.amountMinor);
+  assert.throws(() => settle(o, "0"), { code: "AMOUNT_MISMATCH" });
+  assert.throws(() => settle(o, (BigInt(o.amountMinor) + 1n).toString()), { code: "AMOUNT_MISMATCH" });
+  const part = settle(o, "1");
+  assert.equal(part.status, "open");
+  assert.equal(part.settledMinor, "1");
+  const p = settle(part, (BigInt(o.amountMinor) - 1n).toString());
   assert.equal(p.status, "paid");
   assert.equal(p.settledMinor, o.amountMinor);
   assert.throws(() => settle(p, "0"), { code: "ALREADY_PAID" });

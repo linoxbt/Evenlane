@@ -1,9 +1,12 @@
 import { fiberPortFromEnv, LiveFiberPort } from "@evenlane/fiber-port";
 import { buildApp } from "./app.ts";
+import { makeAlert } from "./alerts.ts";
+import type { Alert } from "./payments.ts";
 import { Store } from "./store.ts";
 
 const env = process.env;
 const store = new Store(env.DATABASE_PATH ?? "./data/evenlane.sqlite");
+const paymentsFrozen = env.EVENLANE_PAYMENTS_FROZEN === "1";
 // EVENLANE_AUTO_BIND=organizer (public live demo): each tab's organizer is paid on the payee node
 // and every other member pays from the payer node, so nobody has to be bound by hand.
 const autoBind = (env.EVENLANE_AUTO_BIND ?? "").trim().toLowerCase();
@@ -18,14 +21,6 @@ const port = fiberPortFromEnv(env, {
         }
       : undefined,
 });
-
-if (port instanceof LiveFiberPort) {
-  try {
-    await port.boot();
-  } catch (e) {
-    console.error(`[fiber] live mode: could not reach the demo nodes at boot: ${(e as Error).message}`);
-  }
-}
 
 // "0" turns rate limiting off on purpose; a blank or invalid value keeps the default.
 function rateLimitFromEnv(raw: string | undefined): number {
@@ -45,6 +40,26 @@ function proxyHopsFromEnv(raw: string | undefined): number {
   return 0;
 }
 
+// A positive whole number of milliseconds from env, or the default (blank, 0 or invalid keep the default).
+function msFromEnv(name: string, def: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return def;
+  const n = Number(raw);
+  if (Number.isInteger(n) && n >= 1000) return n;
+  console.error(`[config] ${name}=${JSON.stringify(raw)} must be a whole number of milliseconds, at least 1000; using ${def}`);
+  return def;
+}
+
+// A whole number from env, or the default. Blank or invalid keep the default; "0" turns it off.
+function countFromEnv(name: string, def: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return def;
+  const n = Number(raw);
+  if (Number.isInteger(n) && n >= 0) return n;
+  console.error(`[config] ${name}=${JSON.stringify(raw)} is not a whole number; using ${def}`);
+  return def;
+}
+
 // Whole shannons from env, or a default. Blank keeps the default; "0" turns the cap off.
 function minorFromEnv(name: string, def: bigint): bigint | undefined {
   const raw = env[name];
@@ -56,6 +71,11 @@ function minorFromEnv(name: string, def: bigint): bigint | undefined {
   const v = BigInt(raw.trim());
   return v === 0n ? undefined : v;
 }
+
+// Alerts are bound once the app (and its logger) exists.
+let alertImpl: Alert = () => {};
+const opsToken = env.EVENLANE_OPS_TOKEN?.trim() || undefined;
+if (opsToken && opsToken.length < 32) console.error("[config] EVENLANE_OPS_TOKEN must be at least 32 characters; operator routes are off");
 
 const app = buildApp({
   store,
@@ -73,16 +93,38 @@ const app = buildApp({
   // 20 payments an hour per client.
   dailyBudgetMinor: minorFromEnv("EVENLANE_DAILY_BUDGET_MINOR", 50_000_000_000n),
   tripDailyCapMinor: minorFromEnv("EVENLANE_TAB_DAILY_CAP_MINOR", 6_000_000_000n),
-  payLimitPerHour: Number(env.PAY_LIMIT_PER_HOUR ?? 20) || 0,
-  paymentsFrozen: env.EVENLANE_PAYMENTS_FROZEN === "1",
+  payLimitPerHour: countFromEnv("PAY_LIMIT_PER_HOUR", 20),
+  paymentsFrozen,
+  maxPaymentMinor: port instanceof LiveFiberPort ? port.maxPaymentMinor : undefined,
+  opsToken: opsToken && opsToken.length >= 32 ? opsToken : undefined,
+  alert: (kind, info) => alertImpl(kind, info),
 });
+alertImpl = makeAlert({ webhookUrl: env.EVENLANE_ALERT_WEBHOOK_URL, log: app.log, hub: env.RAILWAY_PUBLIC_DOMAIN || undefined });
+
+// Serve first, then talk to the nodes: a slow or restarting nodes service must not hold up the
+// health check. The boot sweep and every later sweep run one at a time (the engine guards it).
+const portNum = Number(env.PORT ?? env.HUB_PORT ?? 8787);
+await app.listen({ port: portNum, host: env.HOST ?? (env.PORT ? "0.0.0.0" : "127.0.0.1") });
+app.log.info(`Evenlane hub on :${portNum}, FIBER_MODE=${port.mode}${paymentsFrozen ? " (payments paused)" : ""}`);
 
 const sweep = () => app.payments.sweep().catch((e) => app.log.warn(e, "sweep failed"));
-await sweep();
+void (async () => {
+  if (port instanceof LiveFiberPort) {
+    try {
+      await port.boot();
+    } catch (e) {
+      app.log.error(`[fiber] live mode: could not reach the demo nodes at boot: ${(e as Error).message}`);
+    }
+  }
+  await sweep();
+})();
 const timer = setInterval(sweep, 10_000);
+timer.unref();
+
 // Move funds back to the paying node when it runs low (live nodes only; off with EVENLANE_REBALANCE=0).
+// Paused with the payments switch, so balances hold still while an operator restores or checks the nodes.
 let rebalanceTimer: NodeJS.Timeout | undefined;
-if (port instanceof LiveFiberPort && env.EVENLANE_REBALANCE !== "0") {
+if (port instanceof LiveFiberPort && env.EVENLANE_REBALANCE !== "0" && !paymentsFrozen) {
   let running = false;
   let first = true;
   const rebalance = async () => {
@@ -91,21 +133,18 @@ if (port instanceof LiveFiberPort && env.EVENLANE_REBALANCE !== "0") {
     try {
       const r = await (port as LiveFiberPort).rebalance({ network: (env.EVENLANE_NETWORK as "testnet" | "mainnet") ?? "testnet" });
       if (r.action !== "none" || first) app.log.info(r, "rebalance");
+      if (r.action === "failed") alertImpl("rebalance_failed", { reason: r.reason ?? "the node reported the move as failed", amountMinor: r.amountMinor });
       first = false;
     } catch (e) {
       app.log.warn(e, "rebalance failed");
+      alertImpl("rebalance_failed", { reason: (e as Error).message });
     } finally {
       running = false;
     }
   };
-  setTimeout(rebalance, 30_000);
-  rebalanceTimer = setInterval(rebalance, Number(env.EVENLANE_REBALANCE_EVERY_MS ?? 600_000));
+  setTimeout(rebalance, 30_000).unref();
+  rebalanceTimer = setInterval(rebalance, msFromEnv("EVENLANE_REBALANCE_EVERY_MS", 600_000));
 }
-timer.unref();
-
-const portNum = Number(env.PORT ?? env.HUB_PORT ?? 8787);
-await app.listen({ port: portNum, host: env.HOST ?? (env.PORT ? "0.0.0.0" : "127.0.0.1") });
-app.log.info(`Evenlane hub on :${portNum}, FIBER_MODE=${port.mode}`);
 
 // Clean shutdown on redeploy: stop taking requests, let in-flight payments reach the node, close the DB.
 // Anything still pending is resolved by the sweeper on the next boot (its payment hash is stored).

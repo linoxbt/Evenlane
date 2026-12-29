@@ -1,9 +1,10 @@
 import { Link } from "react-router-dom";
 import { savedTrips } from "../api.ts";
-import { Icon, tintOf } from "../ui.tsx";
+import { Icon, tintOf, usePageTitle } from "../ui.tsx";
 
 // /app: the app's home. Your tabs on this device, and the two ways in.
 export default function AppHome() {
+  usePageTitle("Your tabs");
   const trips = savedTrips();
   return (
     <div className="app-home reveal">

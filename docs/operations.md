@@ -1,7 +1,8 @@
 # Operating the hosted Fiber nodes
 
-The hosted demo runs two `fnn` v0.10.1 nodes (payer `a`, payee `b`) next to the hub on Railway.
-Their channel state lives on the Railway volume at `/data/fiber`.
+The hosted demo runs two `fnn` v0.10.1 nodes (payer `a`, payee `b`) in the `fiber-nodes` Railway
+service, apart from the hub. Their channel state lives on that service's volume at `/data/fiber`.
+These nodes pay only for tabs on the hub's nodes; tabs where everyone uses their own node never touch them.
 
 ## Why channel state matters
 A Fiber node that starts from **old** channel state can publish a revoked commitment, and the
@@ -22,8 +23,8 @@ channel is open, and never run the same node keys in two places.
 - Each node also writes fnn's own channel backups under `fiber/backups`.
 
 ## If the volume is lost
-The container will **refuse to start** rather than unpack the bundle in `deploy/`, because that
-bundle holds channel state from the first deploy. To recover:
+The container **refuses to start** with no node state; it never guesses. (The first deploy's
+encrypted node bundle has been removed from the repository and the image.) To recover:
 1. Set `EVENLANE_PAYMENTS_FROZEN=1` so the hub refuses new payments (503 `PAYMENTS_PAUSED`).
 2. Restore the newest backup into `/data/fiber`: the newest `/data/backups/fiber-*.tgz`, or, if
    the volume is gone, the newest `fiber/*.tgz.enc` from the bucket, decrypted with
@@ -36,18 +37,33 @@ bundle holds channel state from the first deploy. To recover:
    the last settled payments in the hub.
 4. Clear `EVENLANE_PAYMENTS_FROZEN`.
 
-If no current backup exists, close the channel from the side that has current state, and open a
-new channel. Only then set `EVENLANE_ALLOW_BUNDLE_UNPACK=1` with a **new** bundle.
+If no current backup exists, close the channel from the side that has current state, open a new
+channel, and put the new node folders on the volume by hand.
 
 ## Switches
 | Variable | Effect |
 |---|---|
-| `EVENLANE_PAYMENTS_FROZEN=1` | Pay requests answer 503; nothing is sent. |
-| `EVENLANE_ALLOW_BUNDLE_UNPACK=1` | Allows unpacking `deploy/nodes.bundle.enc` into an empty volume. First deploy only. |
+| `EVENLANE_PAYMENTS_FROZEN=1` | Pay requests answer 503; nothing is sent; the rebalancer pauses. |
 | `EVENLANE_BACKUP_KEEP` | Boot backups to keep (default 10). |
+| `EVENLANE_PURGE_RETIRED_NODES=1` | Hub only: on boot, delete `/data/fiber.transferred-*` (the retired copy left by the move). |
+
+## Alerts and stuck payments
+The hub raises an alert when a payment stays unresolved for 30 minutes (including one the payer node
+keeps reporting in flight), when a payment pays more than was left on a share, when a payment recorded
+as not sent turns out to have succeeded, and when a rebalance fails. Each alert is logged as
+`NEEDS OPERATOR` and, with `EVENLANE_ALERT_WEBHOOK_URL` (https), POSTed as JSON with `text` (Slack)
+and `content` (Discord) fields; the same alert about the same payment goes out at most once an hour.
+
+With `EVENLANE_OPS_TOKEN` (32+ characters) set:
+- `GET /api/ops/attention` lists stuck and overpaid payments;
+- `POST /api/ops/trips/<tripId>/archive` archives a tab (test tabs): it can no longer be joined and
+  leaves the public counts.
+
+Resolve a stuck payment by checking `get_payment` on the payer node, then
+`node --import tsx scripts/resolve-payment.ts <paymentId> succeeded|failed …` (see the README).
 
 ## Rebalancing
-Guests always pay from the payer node, so its side of the channel drains. Every 10 minutes
+In hub-node tabs guests always pay from the payer node, so its side of the channel drains. Every 10 minutes
 (`EVENLANE_REBALANCE_EVERY_MS`) the hub checks the channel; when the payer side is under 40%
 of capacity, the payee node pays an invoice made by the payer node, moving funds back toward
 half (at most 500 CKB per run). It logs `rebalance` with the balances. `EVENLANE_REBALANCE=0`
@@ -86,9 +102,12 @@ Two copies of one node's channel state must never both run, so the state moves e
    `EVENLANE_IMPORT_URL=http://<hub-service>.railway.internal:9090/fiber.tgz`, the biscuit public key
    and the read-only token, and a volume at `/data`. On first boot it fetches the state, keeps the
    archive on its volume, unpacks it and starts the nodes.
-3. Once the receiver has the whole archive, the hub renames its copy to
-   `/data/fiber.transferred-<time>` and stops serving, so it can never start those nodes again. A
-   transfer that breaks part-way leaves the hub's copy in place and the nodes service retries.
+3. Once the receiver has unpacked the archive it confirms with the archive's sha256 (`POST /ack`).
+   Only a matching confirmation makes the hub rename its copy to `/data/fiber.transferred-<time>`
+   and stop serving, so it can never start those nodes again. A transfer that breaks part-way, a
+   wrong checksum, or no confirmation within 10 minutes leaves the hub's copy in place, and the
+   receiver removes what it unpacked if its confirmation is refused.
 4. Check the hub reaches both nodes, then set `EVENLANE_PAYMENTS_FROZEN=0`.
-
-The nodes service never unpacks the old bundle in `deploy/` unless `EVENLANE_ALLOW_BUNDLE_UNPACK=1`.
+5. Once the nodes service is confirmed healthy, set `EVENLANE_PURGE_RETIRED_NODES=1` on the hub for
+   one boot to delete the retired copy (it holds the node keys), and remove `EVENLANE_EXPORT_FIBER`,
+   `EVENLANE_TRANSFER_TOKEN` and `EVENLANE_NODES_BUNDLE_KEY` from the hub.

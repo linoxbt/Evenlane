@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Obligation, Payment, PublicMember, TripView } from "@evenlane/shared";
 import { formatMinor, parseDisplayAmount } from "@evenlane/ledger";
 import { api, ApiError, forget, getToken } from "../api.ts";
-import { Amount, Avatar, CopyButton, ErrorLine, Icon, Notice, ckb, errMsg, friendlyError, short, tintOf, initials, type Health } from "../ui.tsx";
+import { Amount, Avatar, CopyButton, ErrorLine, Icon, Notice, Sheet, ckb, errMsg, friendlyError, plainCkb, short, tintOf, usePageTitle, type Health } from "../ui.tsx";
+
+// Kept here (not imported from @evenlane/shared) so this page does not bundle the server's validators.
+const settlementOf = (t: TripView["trip"]) => t.settlement ?? "hub";
+const leftOf = (o: Obligation) => BigInt(o.amountMinor) - BigInt(o.settledMinor);
 
 // ---------------- trip ----------------
 
@@ -16,6 +20,7 @@ export default function TripPage({ health }: { health: Health | null }) {
   const nav = useNavigate();
   const token = getToken(tripId);
   const formRef = useRef<HTMLElement>(null!);
+  usePageTitle(view?.trip.name ?? "Your tab");
 
   const load = useCallback(async () => {
     try {
@@ -43,7 +48,8 @@ export default function TripPage({ health }: { health: Health | null }) {
   if (!token)
     return (
       <Notice title="Not signed in to this tab here">
-        Your place in a tab lives on the device you joined from. Ask someone in the group for the join link and join again.
+        Your place in a tab lives on the device you joined from. Ask someone in the group for the join link and join again, or{" "}
+        <Link to="/app">see the tabs on this device</Link>.
       </Notice>
     );
   if (!view) return error ? <Notice title="Couldn't load the tab">{error}</Notice> : <p className="muted center loading">Loading…</p>;
@@ -51,9 +57,18 @@ export default function TripPage({ health }: { health: Health | null }) {
   const names = new Map(view.members.map((m) => [m.id, m.displayName] as const));
   const nameOf = (id: string) => (id === view.me.id ? "You" : names.get(id) ?? "Someone");
   const shareUrl = `${location.origin}/j/${view.trip.joinCode}`;
+  const own = settlementOf(view.trip) === "own";
   const pendingObs = new Set(view.payments.filter((p) => p.status === "pending").map((p) => p.obligationId));
-  const nextToPay = view.obligations.find((o) => o.fromMemberId === view.me.id && o.status === "open" && !pendingObs.has(o.id));
+  // Shares I can pay now, oldest first. Settle up walks through them one after another.
+  const myOpen = view.obligations.filter((o) => o.fromMemberId === view.me.id && o.status === "open" && !pendingObs.has(o.id));
+  const nextToPay = myOpen[0];
   const active = view.members.filter((m) => !m.leftAt);
+  const closePay = () => {
+    setPaying(null);
+    load();
+  };
+  // After one share is paid, offer the next one (hub tabs only; own-node shares each need an invoice).
+  const nextAfter = (o: Obligation) => (own ? undefined : myOpen.find((x) => x.id !== o.id));
 
   return (
     <>
@@ -65,9 +80,26 @@ export default function TripPage({ health }: { health: Health | null }) {
             <h1>{view.trip.name}</h1>
           </div>
         </div>
+        <span className={`tag ${own ? "live" : ""}`} title={own ? "Everyone pays from and is paid on their own Fiber node." : "Payments go over the hub's two testnet Fiber nodes."}>
+          {own ? "own nodes" : "hub nodes"}
+        </span>
+        {active.length > 1 && (
+          <div className="trip-actions">
+            <button
+              type="button"
+              className="btn primary small"
+              onClick={() => {
+                formRef.current?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+                formRef.current?.querySelector("input")?.focus({ preventScroll: true });
+              }}
+            >
+              <Icon name="plus" size={16} /> Add a receipt
+            </button>
+          </div>
+        )}
       </section>
 
-      <Position view={view} nameOf={nameOf} onSettle={nextToPay ? () => setPaying(nextToPay) : undefined} />
+      <Position view={view} nameOf={nameOf} onSettle={nextToPay ? () => setPaying(nextToPay) : undefined} settleLabel={myOpen.length > 1 && !own ? `Settle up (${myOpen.length})` : "Settle up"} />
 
       <section className="card people">
         <div className="card-head">
@@ -91,11 +123,19 @@ export default function TripPage({ health }: { health: Health | null }) {
           </div>
           <CopyButton text={shareUrl} label="Copy link" />
         </div>
+        <div className="share code-only">
+          <span className="share-ico"><Icon name="users" /></span>
+          <div>
+            <span className="muted small">Or the join code</span>
+            <code className="mono code-big">{view.trip.joinCode}</code>
+          </div>
+          <CopyButton text={view.trip.joinCode} label="Copy code" />
+        </div>
       </section>
 
-      <NodeCard view={view} tripId={tripId} onChange={load} />
+      {(own || view.me.fiberPubkey) && <NodeCard view={view} tripId={tripId} onChange={load} own={own} />}
 
-      <ReceiptForm view={view} onAdded={load} sectionRef={formRef} organizerOnly={health?.settlement === "organizer"} />
+      <ReceiptForm view={view} onAdded={load} sectionRef={formRef} organizerOnly={!own && health?.settlement === "organizer"} />
 
       <Obligations view={view} nameOf={nameOf} onPay={setPaying} />
 
@@ -103,35 +143,21 @@ export default function TripPage({ health }: { health: Health | null }) {
 
       <LeaveTab view={view} onLeft={() => nav("/app", { replace: true })} />
 
-      {active.length > 1 && (
-        <button type="button" className="fab" aria-label="Add a receipt" onClick={() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>
-          <Icon name="plus" size={22} />
-        </button>
-      )}
-
-      {paying && view.members.find((m) => m.id === paying.toMemberId)?.fiberPubkey && (
-        <DirectPanel
+      {paying && own && <DirectPanel tripId={tripId} view={view} obligation={paying} nameOf={nameOf} onChange={load} onClose={closePay} />}
+      {paying && !own && (
+        <PayPanel
+          key={paying.id}
           tripId={tripId}
           view={view}
           obligation={paying}
-          nameOf={nameOf}
-          onChange={load}
-          onClose={() => {
-            setPaying(null);
-            load();
-          }}
-        />
-      )}
-      {paying && !view.members.find((m) => m.id === paying.toMemberId)?.fiberPubkey && (
-        <PayPanel
-          tripId={tripId}
-          obligation={paying}
           creditor={names.get(paying.toMemberId) ?? "them"}
-          
-          onClose={() => {
-            setPaying(null);
+          next={nextAfter(paying)}
+          nextName={(o) => names.get(o.toMemberId) ?? "them"}
+          onNext={(o) => {
             load();
+            setPaying(o);
           }}
+          onClose={closePay}
         />
       )}
       <ErrorLine error={error} />
@@ -139,7 +165,7 @@ export default function TripPage({ health }: { health: Health | null }) {
   );
 }
 
-function Position({ view, nameOf, onSettle }: { view: TripView; nameOf: (id: string) => string; onSettle?: () => void }) {
+function Position({ view, nameOf, onSettle, settleLabel }: { view: TripView; nameOf: (id: string) => string; onSettle?: () => void; settleLabel: string }) {
   const me = view.me.id;
   let owe = 0n,
     owed = 0n;
@@ -183,7 +209,7 @@ function Position({ view, nameOf, onSettle }: { view: TripView; nameOf: (id: str
           )}
           {onSettle && (
             <button type="button" className="btn dark small" onClick={onSettle}>
-              Settle up
+              {settleLabel}
             </button>
           )}
         </div>
@@ -257,7 +283,7 @@ function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripV
   const sharing = people.filter((m) => !excluded.has(m.id));
   const alone = people.length < 2;
 
-  const preview = useMemo(() => {
+  const preview = (() => {
     try {
       const total = BigInt(parseDisplayAmount(amount || "0"));
       if (mode === "exact") {
@@ -272,7 +298,7 @@ function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripV
     } catch {
       return null;
     }
-  }, [amount, mode, exact, people, sharing]);
+  })();
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -389,6 +415,7 @@ function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: str
   const pending = new Set(view.payments.filter((p) => p.status === "pending").map((p) => p.obligationId));
   const pendingDirect = new Set(view.payments.filter((p) => p.status === "pending" && p.mode === "direct").map((p) => p.obligationId));
   const paidHash = new Map(view.payments.filter((p) => p.status === "succeeded").map((p) => [p.obligationId, p] as const));
+  const own = settlementOf(view.trip) === "own";
   const ownNode = new Set(view.members.filter((m) => m.fiberPubkey).map((m) => m.id));
   return (
     <section className="card">
@@ -421,7 +448,8 @@ function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: str
                   const mine = o.fromMemberId === view.me.id;
                   const paid = paidHash.get(o.id);
                   const offset = BigInt(o.offsetMinor ?? "0");
-                  const left = BigInt(o.amountMinor) - BigInt(o.settledMinor);
+                  const left = leftOf(o);
+                  const partPaid = o.status === "open" && BigInt(o.settledMinor) > offset;
                   return (
                     <li key={o.id} className={`ob ${o.status}`}>
                       <span>
@@ -432,6 +460,7 @@ function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: str
                             {o.status === "open" ? `, ${formatMinor(left.toString())} left` : ""}
                           </span>
                         )}
+                        {partPaid && offset === 0n && <span className="muted small block">{plainCkb(o.settledMinor)} paid, {plainCkb(left.toString())} left</span>}
                       </span>
                       <span className="num">{formatMinor(o.amountMinor)}</span>
                       {o.status === "paid" ? (
@@ -444,10 +473,16 @@ function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: str
                         <button className="btn small" onClick={() => onPay(o)}>{mine ? "Pay invoice" : "Invoice sent"}</button>
                       ) : pending.has(o.id) ? (
                         <span className="pending-tag">Paying…</span>
+                      ) : own && mine ? (
+                        <button className="btn small" onClick={() => onPay(o)}>{ownNode.has(o.toMemberId) ? "Waiting for invoice" : "Not payable yet"}</button>
                       ) : mine ? (
-                        <button className="btn primary small" onClick={() => onPay(o)}>Pay</button>
-                      ) : o.toMemberId === view.me.id && ownNode.has(view.me.id) ? (
-                        <button className="btn primary small" onClick={() => onPay(o)}>Request</button>
+                        <button className="btn primary small" onClick={() => onPay(o)}>{partPaid ? "Pay rest" : "Pay"}</button>
+                      ) : own && o.toMemberId === view.me.id ? (
+                        ownNode.has(view.me.id) ? (
+                          <button className="btn primary small" onClick={() => onPay(o)}>Request</button>
+                        ) : (
+                          <span className="open-tag" title="Connect your Fiber node above to be paid">Connect node</span>
+                        )
                       ) : (
                         <span className="open-tag">Open</span>
                       )}
@@ -488,7 +523,8 @@ function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
                   <span>
                     {o ? (
                       <>
-                        <b>{nameOf(o.fromMemberId)}</b> paid <b>{nameOf(o.toMemberId)}</b>
+                        <b>{nameOf(o.fromMemberId)}</b> {p.status === "succeeded" ? "paid" : p.status === "pending" ? (o.fromMemberId === me ? "are paying" : "is paying") : "tried to pay"}{" "}
+                        <b>{nameOf(o.toMemberId)}</b>
                       </>
                     ) : (
                       "Payment"
@@ -503,7 +539,7 @@ function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
               </div>
               {p.paymentHash && (
                 <div className="hash-line">
-                  <code className="mono">{short(p.paymentHash, 14, 10)}</code>
+                  <code className="mono" title={p.paymentHash}>{short(p.paymentHash, 8, 6)}</code>
                   <span className="tag live">{p.mode === "direct" ? "node to node" : "fiber testnet"}</span>
                   <CopyButton text={p.paymentHash} />
                   {p.status === "succeeded" && <Link className="proof-link" to={`/proof/${p.paymentHash}`}>Proof</Link>}
@@ -513,7 +549,12 @@ function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
               {p.status === "succeeded" && p.error && <p className="muted small">{friendlyError(p.error)}</p>}
               {p.status === "pending" &&
                 (p.needsOperator ? (
-                  <p className="muted small">This payment is taking much longer than usual. Whoever runs this Evenlane hub has been alerted to check it on the Fiber node. Don't pay this share again in the meantime.</p>
+                  <p className="warn small" role="status">
+                    <Icon name="clock" size={14} /> This payment is taking much longer than usual. The person running this Evenlane hub has been alerted to check it on
+                    the Fiber node. Don't pay this share another way in the meantime: the money may already be on its way.
+                  </p>
+                ) : p.mode === "direct" ? (
+                  <p className="muted small">Waiting for the payment secret from the payer's node.</p>
                 ) : (
                   <p className="muted small">Waiting for the Fiber node to confirm. This updates by itself.</p>
                 ))}
@@ -566,15 +607,50 @@ function LeaveTab({ view, onLeft }: { view: TripView; onLeft: () => void }) {
 type Stage = "confirm" | "paying" | "done" | "failed" | "waiting";
 const POLL_GIVE_UP_MS = 10 * 60_000;
 
-function PayPanel({ tripId, obligation, creditor, onClose }: { tripId: string; obligation: Obligation; creditor: string; onClose: () => void }) {
+type PayPanelProps = {
+  tripId: string;
+  view: TripView;
+  obligation: Obligation;
+  creditor: string;
+  next?: Obligation;
+  nextName: (o: Obligation) => string;
+  onNext: (o: Obligation) => void;
+  onClose: () => void;
+};
+
+/** Smallest of the amounts, ignoring the ones that are not set. */
+const minOf = (...xs: (bigint | null)[]) => xs.filter((x): x is bigint => x !== null).reduce((a, b) => (b < a ? b : a));
+
+function PayPanel({ tripId, view, obligation, creditor, next, nextName, onNext, onClose }: PayPanelProps) {
   const [stage, setStage] = useState<Stage>("confirm");
   const [payment, setPayment] = useState<Payment | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const alive = useRef(true);
-  useEffect(() => () => void (alive.current = false), []);
-  const amountMinor = (BigInt(obligation.amountMinor) - BigInt(obligation.settledMinor)).toString();
-  const amount = formatMinor(amountMinor);
+  useEffect(() => {
+    alive.current = true;
+    return () => void (alive.current = false);
+  }, []);
+  const left = leftOf(obligation);
+  const leftMinor = left.toString();
+  // The most the hub's nodes can send for this share right now: the share itself, capped by the
+  // per-payment maximum and what the tab and the hub may still send today.
+  const lim = view.limits;
+  const big = (x: string | null | undefined) => (x == null ? null : BigInt(x));
+  const canNow = minOf(left, big(lim?.maxPaymentMinor), big(lim?.tabLeftTodayMinor), big(lim?.hubLeftTodayMinor));
+  const [amountText, setAmountText] = useState(plainCkb((canNow > 0n ? canNow : left).toString()));
+  let chosen: bigint | null = null;
+  let amountError: string | null = null;
+  try {
+    chosen = BigInt(parseDisplayAmount(amountText || "0"));
+    if (chosen === 0n) amountError = "Enter an amount above zero.";
+    else if (chosen > left) amountError = `Only ${plainCkb(leftMinor)} CKB is left on this share.`;
+    else if (chosen > canNow) amountError = `This hub can send at most ${plainCkb(canNow.toString())} CKB for this share right now.`;
+  } catch (e) {
+    amountError = errMsg(e);
+  }
+  const shown = formatMinor((chosen ?? left).toString());
+  const partial = chosen !== null && chosen < left;
 
   function finish(p: Payment) {
     setPayment(p);
@@ -586,12 +662,13 @@ function PayPanel({ tripId, obligation, creditor, onClose }: { tripId: string; o
   }
 
   async function pay() {
+    if (amountError || chosen === null) return;
     setStage("paying");
     setError(null);
     setNote(null);
     let p: Payment;
     try {
-      p = (await api.pay(tripId, obligation.id, amountMinor)).data.payment;
+      p = (await api.pay(tripId, obligation.id, leftMinor, partial ? chosen.toString() : undefined)).data.payment;
     } catch (e) {
       const err = e as ApiError;
       if (err.body?.payment) setPayment(err.body.payment);
@@ -634,86 +711,89 @@ function PayPanel({ tripId, obligation, creditor, onClose }: { tripId: string; o
     { label: "Settled", done: succeeded },
   ];
   const activeStep = stage === "paying" ? steps.findIndex((x) => !x.done) : -1;
+  const restLeft = succeeded && payment ? left - BigInt(payment.amountMinor) : 0n;
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label="Pay your share" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-grip" aria-hidden />
-        <div className="sheet-head">
-          <h2>Pay {creditor}</h2>
-          <button className="btn ghost small" onClick={onClose} aria-label="Close">
-            {stage === "paying" ? "Close (keeps going)" : "Close"}
-          </button>
-        </div>
-        <div className={`pay-card ${stage === "done" ? "ok" : ""}`}>
-          <span className="pay-to">
-            <Avatar name={creditor} size="md" />
-            <span>
-              Your share to <b>{creditor}</b>
-            </span>
+    <Sheet label={`Pay ${creditor}`} onClose={onClose} closeLabel={stage === "paying" ? "Close (keeps going)" : "Close"}>
+      <div className={`pay-card ${stage === "done" ? "ok" : ""}`}>
+        <span className="pay-to">
+          <Avatar name={creditor} id={obligation.toMemberId} size="md" />
+          <span>
+            {partial ? "Part of your share" : "Your share"} to <b>{creditor}</b>
           </span>
-          <div className="pay-amount">
-            <span className="num">{amount}</span> <span>CKB</span>
-          </div>
-          <p className="small">Sent over a Fiber payment channel between the two demo nodes on CKB testnet.</p>
+        </span>
+        <div className="pay-amount">
+          <span className="num">{shown}</span> <span>CKB</span>
         </div>
-
-        {stage === "confirm" && (
-          <button className="btn primary wide" onClick={pay}>Pay {amount} CKB</button>
-        )}
-
-        {stage !== "confirm" && (
-          <ol className="steps" aria-live="polite">
-            {steps.map((x, i) => (
-              <li key={x.label} className={x.done ? "done" : i === activeStep ? "active" : ""}>
-                <span className="step-dot" />
-                {x.label}
-              </li>
-            ))}
-          </ol>
-        )}
-        {note && <p className="muted small center">{note}</p>}
-        {stage === "waiting" && (
-          <p className="muted small center">The node hasn't confirmed yet. It's safe to close this; the tab updates by itself when it does.</p>
-        )}
-
-        {payment?.invoiceAddress && (
-          <div className="kv">
-            <span>Invoice</span>
-            <code className="mono">{short(payment.invoiceAddress, 16, 10)}</code>
-            <CopyButton text={payment.invoiceAddress} />
-          </div>
-        )}
-
-        {payment?.paymentHash && (
-          <div className={`hash-hero ${stage === "done" ? "ok" : ""}`}>
-            <span className="eyebrow">
-              Payment hash <span className="tag live">fiber testnet</span>
-            </span>
-            <code className="mono">{payment.paymentHash}</code>
-            <CopyButton text={payment.paymentHash} label="Copy hash" />
-          </div>
-        )}
-
-        {stage === "done" && (
-          <p className="settled center">
-            Paid. {payment?.feeMinor && payment.feeMinor !== "0" ? `Routing fee ${formatMinor(payment.feeMinor)} CKB.` : "No routing fee."}{" "}
-            {payment?.paymentHash && <Link to={`/proof/${payment.paymentHash}`}>See the payment proof</Link>}
-          </p>
-        )}
-        {stage === "failed" && <ErrorLine error={error ?? "The payment didn't go through."} />}
-        {stage === "failed" && (
-          <button className="btn wide" onClick={onClose}>Back to the tab</button>
-        )}
+        <p className="small">
+          {partial ? `${plainCkb(leftMinor)} CKB is left on this share; the rest stays open. ` : ""}
+          Sent over a Fiber payment channel between the hub's two nodes on CKB testnet.
+        </p>
       </div>
-    </div>
+
+      {stage === "confirm" && (
+        <>
+          <label className="pay-part">
+            Amount to pay now (CKB)
+            <input value={amountText} onChange={(e) => setAmountText(e.target.value)} inputMode="decimal" className="num" aria-invalid={!!amountError} />
+          </label>
+          {canNow < left && canNow > 0n && (
+            <p className="muted small">This hub sends at most {plainCkb(canNow.toString())} CKB for this share right now, so pay it in parts.</p>
+          )}
+          {canNow === 0n && <p className="error" role="alert">This hub has reached its payment limit for today. Try again tomorrow.</p>}
+          {amountError && canNow > 0n && <p className="error small" role="alert">{amountError}</p>}
+          <button className="btn primary wide" onClick={pay} disabled={!!amountError || canNow === 0n}>Pay {shown} CKB</button>
+        </>
+      )}
+
+      {stage !== "confirm" && (
+        <ol className="steps" aria-live="polite">
+          {steps.map((x, i) => (
+            <li key={x.label} className={x.done ? "done" : i === activeStep ? "active" : ""}>
+              <span className="step-dot" />
+              {x.label}
+            </li>
+          ))}
+        </ol>
+      )}
+      {note && <p className="muted small center">{note}</p>}
+      {stage === "waiting" && (
+        <p className="muted small center">The node hasn't confirmed yet. It's safe to close this; the tab updates by itself when it does.</p>
+      )}
+
+      {payment?.paymentHash && (
+        <div className={`hash-hero ${stage === "done" ? "ok" : ""}`}>
+          <span className="eyebrow">
+            Payment hash <span className="tag live">fiber testnet</span>
+          </span>
+          <code className="mono">{payment.paymentHash}</code>
+          <CopyButton text={payment.paymentHash} label="Copy hash" />
+        </div>
+      )}
+
+      {stage === "done" && (
+        <p className="settled center">
+          Paid. {payment?.feeMinor && payment.feeMinor !== "0" ? `Routing fee ${formatMinor(payment.feeMinor)} CKB.` : "No routing fee."}{" "}
+          {payment?.paymentHash && <Link to={`/proof/${payment.paymentHash}`}>See the payment proof</Link>}
+        </p>
+      )}
+      {stage === "done" && restLeft > 0n && <p className="muted small center">{plainCkb(restLeft.toString())} CKB is still left on this share.</p>}
+      {stage === "done" && next && (
+        <button className="btn primary wide" onClick={() => onNext(next)}>
+          Next: pay {nextName(next)} {plainCkb(leftOf(next).toString())} CKB
+        </button>
+      )}
+      {stage === "failed" && <ErrorLine error={error ?? "The payment didn't go through."} />}
+      {stage === "failed" && (
+        <button className="btn wide" onClick={onClose}>Back to the tab</button>
+      )}
+    </Sheet>
   );
 }
 
-
 // ---------------- your own Fiber node ----------------
 
-function NodeCard({ view, tripId, onChange }: { view: TripView; tripId: string; onChange: () => void }) {
+function NodeCard({ view, tripId, onChange, own }: { view: TripView; tripId: string; onChange: () => void; own: boolean }) {
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -724,7 +804,7 @@ function NodeCard({ view, tripId, onChange }: { view: TripView; tripId: string; 
     setBusy(true);
     setError(null);
     try {
-      await api.setNode(tripId, value);
+      await api.setNode(tripId, value === null ? null : value.trim().replace(/^0x/i, "").toLowerCase());
       setKey("");
       setOpen(false);
       onChange();
@@ -739,48 +819,61 @@ function NodeCard({ view, tripId, onChange }: { view: TripView; tripId: string; 
     <section className="card node-card">
       <div className="card-head">
         <h2>Your Fiber node</h2>
-        <span className={`tag ${mine ? "live" : ""}`}>{mine ? "connected" : "optional"}</span>
+        <span className={`tag ${mine ? "live" : ""}`}>{mine ? "connected" : "not connected"}</span>
       </div>
-      {mine ? (
+      {!own ? (
+        <>
+          <p className="muted small">This tab settles through the hub's nodes, so your own node isn't used here. You can disconnect it.</p>
+          {mine && <button className="btn ghost small" disabled={busy} onClick={() => save(null)}>Disconnect</button>}
+        </>
+      ) : mine ? (
         <>
           <p className="muted small">
             You're paid straight to your own node: you post an invoice from it, the other person pays it from theirs, and Evenlane only checks the
             payment secret. Evenlane never holds this money.
           </p>
           <div className="hash-line flush">
-            <code className="mono">{short(mine, 14, 10)}</code>
+            <code className="mono" title={mine}>{short(mine, 10, 8)}</code>
             <CopyButton text={mine} />
+            <button className="btn ghost small" disabled={busy} onClick={() => setOpen(true)}>Switch node</button>
             <button className="btn ghost small" disabled={busy} onClick={() => save(null)}>Disconnect</button>
           </div>
+          {open && <NodeForm busy={busy} value={key} onValue={setKey} onSave={() => save(key)} onCancel={() => setOpen(false)} />}
         </>
       ) : !open ? (
         <>
           <p className="muted small">
-            Run your own Fiber node? Connect it and people pay you node to node, with nobody in the middle holding the money. Without one, shares
-            settle through this hub's demo nodes.
+            In this tab everyone is paid on their own Fiber node. Connect yours so the people who owe you can pay you. Paying others works from any
+            node you run.
           </p>
-          <button className="btn small" onClick={() => setOpen(true)}>Connect my node</button>
+          <button className="btn primary small" onClick={() => setOpen(true)}>Connect my node</button>
         </>
       ) : (
-        <form
-          className="node-form"
-          onSubmit={(e: FormEvent) => {
-            e.preventDefault();
-            save(key.trim().replace(/^0x/, ""));
-          }}
-        >
-          <label>
-            Node public key (the <code>pubkey</code> from <code>node_info</code>)
-            <input className="mono" value={key} onChange={(e) => setKey(e.target.value)} placeholder="02… (66 hex characters)" autoComplete="off" spellCheck={false} />
-          </label>
-          <div className="row-actions">
-            <button className="btn primary small" disabled={busy || !key.trim()}>{busy ? "Saving…" : "Connect"}</button>
-            <button type="button" className="btn ghost small" onClick={() => setOpen(false)}>Cancel</button>
-          </div>
-        </form>
+        <NodeForm busy={busy} value={key} onValue={setKey} onSave={() => save(key)} onCancel={() => setOpen(false)} />
       )}
       <ErrorLine error={error} />
     </section>
+  );
+}
+
+function NodeForm({ busy, value, onValue, onSave, onCancel }: { busy: boolean; value: string; onValue: (v: string) => void; onSave: () => void; onCancel: () => void }) {
+  return (
+    <form
+      className="node-form"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        onSave();
+      }}
+    >
+      <label>
+        Node public key (the <code>pubkey</code> from <code>node_info</code>)
+        <input className="mono" value={value} onChange={(e) => onValue(e.target.value)} placeholder="02… (66 hex characters)" autoComplete="off" spellCheck={false} autoFocus />
+      </label>
+      <div className="row-actions">
+        <button className="btn primary small" disabled={busy || !value.trim()}>{busy ? "Saving…" : "Connect"}</button>
+        <button type="button" className="btn ghost small" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
   );
 }
 
@@ -791,6 +884,7 @@ const rpcCall = (method: string, params: Record<string, unknown>) => JSON.string
 
 function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { tripId: string; view: TripView; obligation: Obligation; nameOf: (id: string) => string; onChange: () => void; onClose: () => void }) {
   const [invoice, setInvoice] = useState("");
+  const [partText, setPartText] = useState("");
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -815,20 +909,28 @@ function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { 
     }
   }
 
-  const newInvoice = rpcCall("new_invoice", { amount: "0x" + BigInt(owed).toString(16), currency: "Fibt", description: `evenlane ${ob.id}`, expiry: "0xe10", hash_algorithm: "sha256" });
+  // The creditor may ask for part of what is left (default: all of it).
+  let askFor = owed;
+  let partError: string | null = null;
+  if (partText.trim()) {
+    try {
+      const v = BigInt(parseDisplayAmount(partText));
+      if (v === 0n || v > BigInt(owed)) partError = `Ask for between 0.00000001 and ${formatMinor(owed)} CKB.`;
+      else askFor = v.toString();
+    } catch (e) {
+      partError = errMsg(e);
+    }
+  }
+  const creditorHasNode = !!view.members.find((m) => m.id === ob.toMemberId)?.fiberPubkey;
+  const newInvoice = rpcCall("new_invoice", { amount: "0x" + BigInt(askFor).toString(16), currency: "Fibt", description: "evenlane share", expiry: "0xe10", hash_algorithm: "sha256" });
+  const shownAmount = payment && payment.status !== "failed" ? payment.amountMinor : owed;
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label="Pay node to node" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-grip" aria-hidden />
-        <div className="sheet-head">
-          <h2>{meDebtor ? `Pay ${creditor}` : `${debtor} owes you`}</h2>
-          <button className="btn ghost small" onClick={onClose} aria-label="Close">Close</button>
-        </div>
+    <Sheet label={meDebtor ? `Pay ${creditor}` : `${debtor} owes you`} onClose={onClose}>
         <div className={`pay-card ${payment?.status === "succeeded" ? "ok" : ""}`}>
           <span className="eyebrow">Node to node · CKB testnet</span>
-          <b className="num big">{formatMinor(owed === "0" && payment ? payment.amountMinor : owed)} CKB</b>
-          <span className="muted small">{(owed === "0" && payment ? payment.amountMinor : owed)} shannons. {creditor} is paid on their own Fiber node; Evenlane never holds the money.</span>
+          <b className="num big">{formatMinor(shownAmount)} CKB</b>
+          <span className="muted small">{shownAmount} shannons. {meCreditor ? "You're paid on your own Fiber node" : `${creditor} is paid on their own Fiber node`}; Evenlane never holds the money.</span>
         </div>
 
         {payment?.status === "succeeded" ? (
@@ -839,7 +941,12 @@ function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { 
           meCreditor ? (
             <form className="direct-step" onSubmit={(e: FormEvent) => { e.preventDefault(); run(() => api.postInvoice(tripId, ob.id, invoice.trim())); }}>
               <h3>1. Create an invoice on your node</h3>
-              <p className="muted small">Exactly {owed} shannons, on testnet (Fibt). For example, send this to your node's RPC:</p>
+              <label>
+                <span>Ask for (CKB)<span className="hint">all {plainCkb(owed)} by default, or part of it</span></span>
+                <input value={partText} onChange={(e) => setPartText(e.target.value)} placeholder={formatMinor(owed)} inputMode="decimal" className="num" />
+              </label>
+              {partError && <p className="error small">{partError}</p>}
+              <p className="muted small">{askFor} shannons, on testnet (Fibt). For example, send this to your node's RPC:</p>
               <div className="code-block"><code className="mono">{newInvoice}</code><CopyButton text={newInvoice} /></div>
               <h3>2. Paste the invoice_address</h3>
               <label>
@@ -847,10 +954,12 @@ function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { 
                 <input className="mono" value={invoice} onChange={(e) => setInvoice(e.target.value)} placeholder="fibt1…" autoComplete="off" spellCheck={false} />
               </label>
               <button className="btn primary wide" disabled={busy || !invoice.trim()}>{busy ? "Checking…" : `Send invoice to ${debtor}`}</button>
-              <p className="muted small">Evenlane checks the invoice is signed by your connected node, for exactly this share, on testnet.</p>
+              <p className="muted small">Evenlane checks the invoice is signed by your connected node, for no more than what is left, on testnet.</p>
             </form>
-          ) : (
+          ) : creditorHasNode ? (
             <p className="muted center">Waiting for {creditor} to post an invoice from their node. This updates by itself.</p>
+          ) : (
+            <p className="muted center">{creditor} hasn't connected a Fiber node yet, so there is nowhere to pay them. Ask them to connect one in this tab.</p>
           )
         ) : (
           <div className="direct-step">
@@ -877,7 +986,6 @@ function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { 
           </div>
         )}
         <ErrorLine error={error} />
-      </div>
-    </div>
+    </Sheet>
   );
 }

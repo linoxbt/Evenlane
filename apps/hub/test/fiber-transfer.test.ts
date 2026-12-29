@@ -89,3 +89,24 @@ test("a receiver that drops mid-transfer leaves the source for a retry", async (
   await exited(server);
   assert.equal(existsSync(src), false);
 });
+
+test("the source is retired only on a matching confirmation; a wrong checksum keeps it", async () => {
+  const root = mkdtempSync(join(tmpdir(), "evl-xfer-"));
+  const src = makeSource(root);
+  const port = 21_000 + Math.floor(Math.random() * 1000);
+  const server = await serve(src, port);
+  const url = `http://127.0.0.1:${port}`;
+  const auth = { authorization: `Bearer ${TOKEN}` };
+  const body = await (await fetch(`${url}/fiber.tgz`, { headers: auth })).arrayBuffer();
+  assert.ok(body.byteLength > 0);
+  await new Promise((ok) => setTimeout(ok, 100));
+  assert.ok(existsSync(join(src, "a", "config.yml")), "the download alone must not retire the source");
+  const wrong = await fetch(`${url}/ack`, { method: "POST", headers: auth, body: JSON.stringify({ sha256: "0".repeat(64) }) });
+  assert.equal(wrong.status, 409);
+  assert.ok(existsSync(join(src, "a", "config.yml")), "a wrong checksum must not retire the source");
+  // Back to idle: a proper fetch (download, unpack, confirm) now completes the move.
+  const good = await run(["fetch", `${url}/fiber.tgz`, join(root, "dst")], { EVENLANE_TRANSFER_TOKEN: TOKEN });
+  assert.equal(good.code, 0, good.out);
+  await exited(server);
+  assert.equal(existsSync(src), false);
+});

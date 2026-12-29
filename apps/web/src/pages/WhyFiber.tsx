@@ -1,8 +1,9 @@
 import { Comparison, CtaBand, PageHero, PaymentFlow, SectionHead } from "../marketing.tsx";
-import { Icon } from "../ui.tsx";
+import { Icon, usePageTitle } from "../ui.tsx";
 
 // /fiber: why each share settles over a Fiber payment channel.
 export default function WhyFiber() {
+  usePageTitle("Why Fiber");
   const points: [string, string][] = [
     ["Payment channels", "Two parties lock CKB in a channel once, on-chain. After that they can pay each other back and forth instantly, off-chain, as many times as they like."],
     ["Invoices with a hash", "The person being paid creates an invoice for an exact amount. It carries a payment hash, which identifies this one payment on both nodes."],

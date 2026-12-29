@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { formatMinor } from "@evenlane/ledger";
 import { api, ApiError, type PaymentProof } from "../api.ts";
 import { PageHero } from "../marketing.tsx";
-import { CopyButton } from "../ui.tsx";
+import { CopyButton, usePageTitle } from "../ui.tsx";
 
 /** sha256 of a 0x-hex preimage, computed in this browser, so the check does not trust the hub. */
 async function sha256Hex(preimage: string): Promise<string> {
@@ -22,6 +22,7 @@ export default function Proof() {
   const [proof, setProof] = useState<PaymentProof | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [check, setCheck] = useState<Check>("checking");
+  usePageTitle("Payment proof");
 
   useEffect(() => {
     let alive = true;
@@ -57,6 +58,7 @@ export default function Proof() {
             <div className={`proof-verdict ${check}`}>
               {check === "checking" && "Checking in your browser…"}
               {check === "match" && "Verified in your browser: sha256(secret) equals the payment hash."}
+              {check === "match" && proof.proofBy === "payee" && " The secret was handed in by the person who was paid, confirming they received it."}
               {check === "mismatch" && "Does not match: sha256(secret) is not the payment hash."}
               {check === "none" && "This payment settled before Evenlane kept payment secrets, so there is no secret to check."}
             </div>
@@ -76,14 +78,20 @@ export default function Proof() {
               <Field label="Payment hash" value={proof.paymentHash} />
               {proof.preimage && <Field label="Secret (preimage)" value={proof.preimage} />}
               {proof.payeePubkey && <Field label="Payee node" value={proof.payeePubkey} />}
-              {proof.invoiceAddress && <Field label="Invoice" value={proof.invoiceAddress} />}
             </dl>
             <h3>What this proves</h3>
-            <p>
-              The payee's Fiber node created the invoice and its secret; Evenlane never chose it. A payer's node learns the
-              secret only when the payment settles. The invoice is signed by the payee node, so anyone can decode it with a
-              Fiber node (<code>parse_invoice</code>) and see the same hash, amount and payee.
-            </p>
+            {proof.proofBy === "payee" ? (
+              <p>
+                The payee's Fiber node created the invoice and its secret; Evenlane never chose it. Here the secret was handed in by the payee, whose
+                node made it, so it shows the payee confirmed being paid. It is not, on its own, evidence from the payer's node.
+              </p>
+            ) : (
+              <p>
+                The payee's Fiber node created the invoice and its secret; Evenlane never chose it. A payer's node learns the secret only when the
+                payment settles, so a matching secret from the payer shows the payment went through. The invoice itself is kept private, because it
+                carries a description.
+              </p>
+            )}
             {proof.custody === "hub" ? (
               <p className="muted">
                 On this demo hub both Fiber nodes are run by the Evenlane operator, so this proves the payment moved between those

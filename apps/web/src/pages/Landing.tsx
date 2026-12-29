@@ -1,10 +1,11 @@
 // Landing page: marketing only. The app itself starts at /app.
 import { Link } from "react-router-dom";
 import { formatMinor } from "@evenlane/ledger";
-import { Icon } from "../ui.tsx";
+import { Icon, usePageTitle } from "../ui.tsx";
 import { Comparison, CtaBand, FaqList, Features, HowSteps, LaunchButtons, PaymentFlow, SafetyGrid, SectionHead, StatsBand, UseCases, ago, shortHash, useNetworkStats } from "../marketing.tsx";
 
 export default function Landing() {
+  usePageTitle(null);
   const { stats } = useNetworkStats();
   const latest = stats?.recent[0];
   return (
@@ -63,7 +64,7 @@ export default function Landing() {
               </div>
               <div className="ph-list-head">Latest payments</div>
               {stats && stats.recent.length === 0 && <div className="ph-empty">No payments yet. Start a tab and settle the first share.</div>}
-              {stats?.recent.slice(0, 4).map((p, i) => (
+              {stats?.recent.slice(0, 3).map((p, i) => (
                 <div className="ph-row" key={p.paymentHash ?? i}>
                   <span className={`ph-ico ${["butter", "sky", "lilac", "peach"][i % 4]}`}>
                     <Icon name="check" size={14} />
@@ -102,7 +103,7 @@ export default function Landing() {
 
       <section className="mk-section split-section">
         <div>
-          <SectionHead eyebrow="Under the hood" title={<>Every share is a <em>real Fiber payment.</em></>} lede="When you tap Pay, the creditor's node issues an invoice for exactly your share. Evenlane checks it, your node pays it over a payment channel, and the result is confirmed on the node that paid." />
+          <SectionHead eyebrow="Under the hood" title={<>Every share is a <em>real Fiber payment.</em></>} lede="When you tap Pay, the payee's Fiber node issues an invoice for your share, it is paid over a payment channel, and the result is confirmed on the node that paid. Bring your own nodes and Evenlane never touches the money." />
           <p className="section-more"><Link to="/fiber">Why Fiber <Icon name="arrow" size={16} /></Link></p>
         </div>
         <PaymentFlow />

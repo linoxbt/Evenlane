@@ -1,5 +1,13 @@
 # Evenlane
 
+> **Status (December 2026): this is the build contract the first version was written against, kept for the record. The code has moved on, and where they differ the code and the README are right:**
+> - There is no mock mode. The hub refuses to start without two real Fiber nodes; tests use an in-memory fake. `liveProofHash`, `FIBER_MODE=mock` and the MOCK badge are gone.
+> - The payee's Fiber node makes each payment secret (`new_invoice` without `payment_preimage`); the hub never chooses it. The secret the payer node learns is stored only if it hashes to the payment hash, and `/proof/<hash>` checks it in the browser.
+> - Each tab settles either over the hub's two nodes or with everyone on their own node (non-custodial: the hub only checks invoices and secrets).
+> - A share can be paid in parts.
+> - Stuck payments raise operator alerts (log, optional webhook, `GET /api/ops/attention`).
+
+
 Fiber build spec. Shared tab, deterministic splits, settlement over Fiber.
 
 Hand this file to a coding agent. It is the contract. Do not treat the Kit+ty repo as the thing to port. Take the money rules. Build a new product on Fiber. Canonical name: Evenlane.
@@ -467,7 +475,7 @@ Adapter rule: send `final_expiry_delta` only. If the node returns an error sayin
 
 `0x13de4355` = 333333333 shannons = 3.33333333 CKB (the demo obligation). `expiry` `0xe10` = 3600 seconds. Currency: `Fibt` = testnet, `Fibb` = mainnet, `Fibd` = devnet. Read the node's chain if unsure; a wrong currency makes a useless invoice.
 
-Generate `payment_preimage` from 32 random bytes. Do not set `payment_hash` when the preimage is set. Response: `invoice_address` (string) and `invoice`. Store `invoice_address` on the Payment row. The payment hash is sha256(preimage); the SDK exports `hashPreimage` and `generatePreimage`; use those, and cross-check against `invoice.data.payment_hash` in the response.
+*(Superseded: the payee node now generates the preimage; see the status note at the top.)* Generate `payment_preimage` from 32 random bytes. Do not set `payment_hash` when the preimage is set. Response: `invoice_address` (string) and `invoice`. Store `invoice_address` on the Payment row. The payment hash is sha256(preimage); the SDK exports `hashPreimage` and `generatePreimage`; use those, and cross-check against `invoice.data.payment_hash` in the response.
 
 ### 11.6 parse_invoice
 

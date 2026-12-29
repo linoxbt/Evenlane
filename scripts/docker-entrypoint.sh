@@ -44,24 +44,13 @@ if [ "$role" = "nodes" ] && [ ! -f "$nodes_dir/a/config.yml" ] && [ -n "${EVENLA
   done
 fi
 if [ "$role" = "nodes" ] || [ "${EVENLANE_RUN_NODES:-}" = "1" ]; then
-  # Hosted live mode: unpack the demo node folders onto the volume once, then supervise
-  # fnn (payer + payee) and the hub together as the unprivileged user.
+  # Live nodes: supervise fnn (payer + payee), plus the hub (single-container mode) or the health
+  # endpoint (nodes service), as the unprivileged user.
   if [ ! -f "$nodes_dir/a/config.yml" ]; then
-    # The bundle is a snapshot from first deploy. Its channel state is old: a node that starts
-    # from stale channel state can broadcast a revoked commitment and lose the channel funds.
-    # So it is unpacked only when an operator says so (first deploy, or a fresh-channel reset).
-    if [ "${EVENLANE_ALLOW_BUNDLE_UNPACK:-}" != "1" ]; then
-      echo "evenlane-entrypoint: $nodes_dir has no node state. Refusing to unpack the old bundle." >&2
-      echo "evenlane-entrypoint: restore a backup from /data/backups (see docs/operations.md), or set EVENLANE_ALLOW_BUNDLE_UNPACK=1 for a first deploy." >&2
-      exit 1
-    fi
-    : "${EVENLANE_NODES_BUNDLE_KEY:?EVENLANE_NODES_BUNDLE_KEY is required to unpack the node bundle}"
-    mkdir -p "$nodes_dir"
-    tmp="$(mktemp)"
-    node /app/scripts/node-bundle.mjs decrypt /app/deploy/nodes.bundle.enc "$tmp"
-    tar xzf "$tmp" -C "$nodes_dir"
-    rm -f "$tmp"
-    echo "evenlane-entrypoint: unpacked demo nodes into $nodes_dir" >&2
+    # Never start from guessed state: a node that starts from old channel state can broadcast a
+    # revoked commitment and lose the channel funds. Restore the newest backup by hand.
+    echo "evenlane-entrypoint: $nodes_dir has no node state. Restore the newest backup (see docs/operations.md)." >&2
+    exit 1
   fi
   # Cold backup of channel state before the nodes start: the stores are closed now, so the copy
   # is consistent. Keeps the newest EVENLANE_BACKUP_KEEP (default 10) on the volume.
@@ -94,6 +83,8 @@ if [ "$role" = "nodes" ] || [ "${EVENLANE_RUN_NODES:-}" = "1" ]; then
   if [ "$role" = "nodes" ]; then
     # RPC reachable from the private network, so biscuit auth is required (fnn refuses otherwise).
     : "${EVENLANE_RPC_BISCUIT_PUBLIC_KEY:?EVENLANE_RPC_BISCUIT_PUBLIC_KEY is required for the nodes service}"
+    # The supervisor and the health check probe the RPC with this read-only token.
+    : "${EVENLANE_RPC_BISCUIT:?EVENLANE_RPC_BISCUIT (a read-only biscuit for health checks) is required for the nodes service}"
     if [ -f /proc/net/if_inet6 ]; then any="[::]"; else any="0.0.0.0"; fi
     for n in a b; do
       cfg="$nodes_dir/$n/config.yml"
@@ -109,6 +100,15 @@ if [ "$role" = "nodes" ] || [ "${EVENLANE_RUN_NODES:-}" = "1" ]; then
     exec setpriv --reuid="$uid" --regid="$gid" --init-groups -- /usr/local/bin/evenlane-supervise node /app/scripts/fiber-transfer.mjs health
   fi
   exec setpriv --reuid="$uid" --regid="$gid" --init-groups -- /usr/local/bin/evenlane-supervise "$@"
+fi
+# A hub that handed its node state to the nodes service keeps a retired copy (it must never start
+# again). It holds the node keys, so delete it once the nodes service is confirmed healthy.
+if [ "${EVENLANE_PURGE_RETIRED_NODES:-}" = "1" ]; then
+  for d in "$nodes_dir".transferred-*; do
+    [ -d "$d" ] || continue
+    rm -rf -- "$d"
+    echo "evenlane-entrypoint: deleted retired node copy $d" >&2
+  done
 fi
 if [ "${EVENLANE_EXPORT_FIBER:-}" = "1" ] && [ -f "$nodes_dir/a/config.yml" ]; then
   # Hub without nodes, moving them to the nodes service: hand the stopped node state over once.

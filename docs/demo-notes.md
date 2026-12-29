@@ -93,7 +93,7 @@ sha256(preimage) equals the hash (checked). Node a's channel then read `remote_b
 
 ## Hosted live payments (Railway)
 
-The same two nodes and channel now run inside the hosted container (`EVENLANE_RUN_NODES=1`), unpacked from the encrypted bundle `deploy/nodes.bundle.enc`. Payments made on https://evenlane-production.up.railway.app are real testnet Fiber payments. Each one below came back `succeeded` from the hub, which marks a payment succeeded only after `get_payment` on the paying node returns `Success`.
+The same two nodes and channel now run inside the hosted container (`EVENLANE_RUN_NODES=1`), unpacked from an encrypted bundle (since removed from the repository; the nodes now run in their own service). Payments made on https://evenlane-production.up.railway.app are real testnet Fiber payments. Each one below came back `succeeded` from the hub, which marks a payment succeeded only after `get_payment` on the paying node returns `Success`.
 
 | Amount | Payment hash | Notes |
 |---|---|---|

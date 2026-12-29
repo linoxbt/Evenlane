@@ -223,6 +223,11 @@ export class LiveFiberPort implements FiberPort {
     this.log = cfg.log ?? ((m) => console.log(`[fiber] ${m}`));
   }
 
+  /** Largest single payment this hub sends. */
+  get maxPaymentMinor(): bigint {
+    return this.cfg.maxPaymentMinor ?? DEFAULT_MAX_PAYMENT_MINOR;
+  }
+
   private nodeFor(memberId: string): { role: "payer" | "payee"; node: NodeConf } {
     const role = this.cfg.memberRoles().get(memberId) ?? this.cfg.autoRole?.(memberId);
     if (!role) throw new FiberError("MEMBER_NODE_UNBOUND", `Member ${memberId} has no Fiber node bound on this hub.`, 409, { notSent: true });
@@ -305,7 +310,7 @@ export class LiveFiberPort implements FiberPort {
 
   async checkRoute(input: { debtorMemberId: string; creditorMemberId: string; amountMinor: string }): Promise<void> {
     const amount = BigInt(input.amountMinor);
-    const cap = this.cfg.maxPaymentMinor ?? DEFAULT_MAX_PAYMENT_MINOR;
+    const cap = this.maxPaymentMinor;
     if (amount > cap) throw new FiberError("PAYMENT_TOO_LARGE", `Payment ${amount} is above the hub cap ${cap}.`, 422, { notSent: true });
     const debtor = this.nodeFor(input.debtorMemberId);
     const creditor = this.nodeFor(input.creditorMemberId);
@@ -476,13 +481,14 @@ export function fiberPortFromEnv(env = process.env, opts: { autoRole?: (memberId
     if (!cached || cached.mtimeMs !== mtimeMs) cached = { mtimeMs, map: parseMemberNodeMap(readFileSync(mapFile, "utf8")) };
     return cached.map;
   };
-  const max = env.EVENLANE_MAX_PAYMENT_MINOR;
+  // Blank or "0" keep the default cap; a live hub always has one.
+  const max = env.EVENLANE_MAX_PAYMENT_MINOR?.trim();
   if (max && !/^[0-9]+$/.test(max)) throw new Error("EVENLANE_MAX_PAYMENT_MINOR must be a whole number of shannons");
   return new LiveFiberPort({
     payer: { url: need("EVENLANE_PAYER_RPC_URL"), biscuit: env.EVENLANE_PAYER_BISCUIT || undefined },
     payee: { url: need("EVENLANE_PAYEE_RPC_URL"), biscuit: env.EVENLANE_PAYEE_BISCUIT || undefined },
     memberRoles: () => new Map([...fromEnv, ...fileMap()]),
     autoRole: opts.autoRole,
-    maxPaymentMinor: max ? BigInt(max) : undefined,
+    maxPaymentMinor: max && BigInt(max) > 0n ? BigInt(max) : undefined,
   });
 }

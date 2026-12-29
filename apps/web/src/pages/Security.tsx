@@ -1,7 +1,9 @@
+import { usePageTitle } from "../ui.tsx";
 import { CtaBand, PageHero, SafetyGrid, SectionHead } from "../marketing.tsx";
 
 // /security: payment safety rules and what the hosted version simplifies.
 export default function Security() {
+  usePageTitle("Security");
   const limits: [string, string][] = [
     ["Testnet only", "Evenlane runs on CKB testnet. Payments are real Fiber payments, but testnet CKB has no market value."],
     ["Your node or ours", "Connect your own Fiber node and you're paid straight to it: Evenlane only checks the payment's secret and never holds the money. Without one, the server pays you through two shared Fiber nodes it runs, kept in a separate service whose RPC needs a signed token."],

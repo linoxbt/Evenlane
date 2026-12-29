@@ -217,12 +217,13 @@ export function applyOffset(o: Obligation, amountMinor: string): Obligation {
 
 // ---------- settlement (§7.4) ----------
 
-/** Apply a successful payment of `amount` to an obligation. Full remaining amount only in v1. */
+/** Apply a successful payment of `amount` to an obligation: all of what is left, or part of it. */
 export function settle(o: Obligation, amountMinor: string): Obligation {
   const amt = parseMinor(amountMinor);
   const rem = remaining(o);
   if (o.status === "paid" || rem === 0n) throw new LedgerError("ALREADY_PAID");
-  if (amt !== rem) throw new LedgerError("AMOUNT_MISMATCH", "v1 pays the full remaining amount only.");
+  if (amt === 0n) throw new LedgerError("AMOUNT_MISMATCH", "A payment must be more than zero.");
+  if (amt > rem) throw new LedgerError("AMOUNT_MISMATCH", "A payment cannot be more than what is left on the share.");
   const settled = parseMinor(o.settledMinor) + amt;
   return { ...o, settledMinor: settled.toString(), status: settled === parseMinor(o.amountMinor) ? "paid" : "open" };
 }
