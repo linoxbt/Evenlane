@@ -401,6 +401,17 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       return store.attention();
     });
 
+    /** Every tab with its size, so an operator can find test tabs to archive. Names only, no tokens. */
+    api.get("/api/ops/trips", async (req) => {
+      authOps(req);
+      return {
+        trips: store.allTrips().map((t) => ({
+          id: t.id, name: t.name, createdAt: t.createdAt, settlement: settlementOf(t), archivedAt: t.archivedAt ?? null,
+          members: store.members(t.id).filter(active).length, receipts: store.receipts(t.id).length, payments: store.payments(t.id).length,
+        })),
+      };
+    });
+
     /** Archive a tab (for example a test tab): it can no longer be joined and leaves the public counts. */
     api.post<{ Params: { tripId: string } }>("/api/ops/trips/:tripId/archive", async (req) => {
       authOps(req);

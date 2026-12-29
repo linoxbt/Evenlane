@@ -122,7 +122,7 @@ All settings are environment variables; see [.env.example](.env.example).
 | `EVENLANE_PAYMENTS_FROZEN` | none | `1`: the hub sends no payments and the rebalancer pauses (while restoring nodes) |
 | `EVENLANE_REBALANCE`, `EVENLANE_REBALANCE_EVERY_MS` | on, `600000` | `0` turns off moving funds back to the paying node; how often it checks |
 | `EVENLANE_ALERT_WEBHOOK_URL` | none | https URL that receives operator alerts as JSON (`text` for Slack, `content` for Discord) |
-| `EVENLANE_OPS_TOKEN` | none | bearer token (32+ characters) for `GET /api/ops/attention` and `POST /api/ops/trips/:id/archive` |
+| `EVENLANE_OPS_TOKEN` | none | bearer token (32+ characters) for `GET /api/ops/attention`, `GET /api/ops/trips` and `POST /api/ops/trips/:id/archive` |
 
 **Own nodes.** In an own-nodes tab each member connects their node's pubkey (at create, at join, or later with `POST /api/trips/:id/members/me/fiber-node`). A member who is still owed cannot disconnect, and a hub-nodes tab refuses member nodes, so no share is left with nowhere to be paid.
 

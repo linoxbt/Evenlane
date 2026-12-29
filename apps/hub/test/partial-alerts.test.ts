@@ -122,6 +122,9 @@ test("the operator can archive a test tab: it leaves the public counts and can n
   const before = (await s.call("GET", "/api/stats")).body;
   assert.equal(before.tabs, 1);
   assert.equal((await s.call("POST", `/api/ops/trips/${t.tripId}/archive`)).status, 401);
+  assert.equal((await s.call("GET", "/api/ops/trips")).status, 401);
+  const list = (await s.call("GET", "/api/ops/trips", undefined, OPS)).body.trips;
+  assert.deepEqual(list.map((x: any) => [x.id, x.members, x.receipts, x.archivedAt]), [[t.tripId, 2, 1, null]]);
   assert.equal((await s.call("POST", `/api/ops/trips/${t.tripId}/archive`, {}, OPS)).status, 200);
   s.store.stats(); // the stats route caches for 10 s; read the store directly
   assert.equal(s.store.stats().tabs, 0);

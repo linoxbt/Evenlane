@@ -200,6 +200,8 @@ export class Store {
   }
 
   trip(id: string) { return this.one<Trip>("SELECT data FROM trips WHERE id = ?", id); }
+  /** Every tab, newest first (operator view). */
+  allTrips(limit = 500) { return this.many<Trip>("SELECT data FROM trips ORDER BY seq DESC LIMIT ?", limit); }
   tripByJoinCode(code: string) { return this.one<Trip>("SELECT data FROM trips WHERE join_code = ?", code); }
   member(id: string) { return this.one<Member>("SELECT data FROM members WHERE id = ?", id); }
   memberByTokenHash(h: string) { return this.one<Member>("SELECT data FROM members WHERE token_hash = ?", h); }

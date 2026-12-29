@@ -56,6 +56,7 @@ and `content` (Discord) fields; the same alert about the same payment goes out a
 
 With `EVENLANE_OPS_TOKEN` (32+ characters) set:
 - `GET /api/ops/attention` lists stuck and overpaid payments;
+- `GET /api/ops/trips` lists every tab (id, name, size), to find test tabs;
 - `POST /api/ops/trips/<tripId>/archive` archives a tab (test tabs): it can no longer be joined and
   leaves the public counts.
 
