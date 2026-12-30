@@ -8,3 +8,4 @@ nodes/
 # npm's package-lock.json is the lockfile deploys use; pnpm resolves from package.json
 pnpm-lock.yaml
 .lab/
+.netlify/
