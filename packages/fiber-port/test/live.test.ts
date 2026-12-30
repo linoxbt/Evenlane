@@ -216,6 +216,27 @@ test("rebalance pays a payer-node invoice from the payee node when the payer sid
   const inv = calls.find((c) => c.method === "new_invoice")!;
   assert.equal(inv.url, PAYER);
   assert.equal(calls.find((c) => c.method === "send_payment")!.url, PAYEE);
+  assert.equal(r.direction, "toPayer");
+});
+
+test("rebalance tops up the payee node from the payer node when the payee side is low", async () => {
+  const PAYER_PK = "02" + "11".repeat(32);
+  const PAYEE_PK = "03" + "22".repeat(32);
+  const ch = (local: bigint, remote: bigint) => ({ channels: [{ channel_id: "0xc1", state: { state_name: "ChannelReady" }, local_balance: "0x" + local.toString(16), remote_balance: "0x" + remote.toString(16), offered_tlc_balance: "0x0" }] });
+  // The live channel's shape on 30 Dec: payer 1882 CKB, payee 17.7 CKB.
+  const calls = stubNode((m, _p, url) => {
+    if (m === "node_info") return { result: { pubkey: url === PAYER ? PAYER_PK : PAYEE_PK } };
+    if (m === "list_channels") return { result: url === PAYER ? ch(188_200_000_000n, 1_770_000_000n) : ch(1_770_000_000n, 188_200_000_000n) };
+    if (m === "new_invoice") return { result: { invoice_address: "fibt1rebal", invoice: { data: { payment_hash: HASH } } } };
+    if (m === "send_payment") return { result: { payment_hash: HASH, status: "Success" } };
+    return { result: {} };
+  });
+  const r = await port().rebalance();
+  assert.equal(r.action, "moved");
+  assert.equal(r.direction, "toPayee");
+  assert.equal(r.amountMinor, "50000000000"); // capped at 500 CKB per run
+  assert.equal(calls.find((c) => c.method === "new_invoice")!.url, PAYEE);
+  assert.equal(calls.find((c) => c.method === "send_payment")!.url, PAYER);
 });
 
 test("rebalance does nothing while the payer side holds enough", async () => {

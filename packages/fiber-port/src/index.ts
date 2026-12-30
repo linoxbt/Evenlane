@@ -205,6 +205,8 @@ const SEND_TIMEOUT_120S = "0x78";
 export type RebalanceResult = {
   action: "none" | "moved" | "failed" | "pending";
   reason?: string;
+  /** Which node was topped up: the payer node (guests pay from it) or the payee node (the organizer pays from it). */
+  direction?: "toPayer" | "toPayee";
   amountMinor?: string;
   paymentHash?: string;
   /** Balances before the run, from the payer node's side. */
@@ -316,6 +318,11 @@ export class LiveFiberPort implements FiberPort {
    * pays an invoice created by the payer node, moving funds back toward half. Both nodes belong to
    * the hub, so this is a transfer between its own nodes, not a member payment.
    */
+  /**
+   * Keep both sides of the hub's channel usable. Guests pay from the payer node to the payee node, and
+   * the organizer pays guests the other way, so when either side falls below lowPct of the channel the
+   * other side pays it back toward half (at most maxMoveMinor per run, keeping 1 CKB margin).
+   */
   async rebalance(opts: { lowPct?: number; maxMoveMinor?: bigint; network?: "testnet" | "mainnet" } = {}): Promise<RebalanceResult> {
     const lowPct = BigInt(opts.lowPct ?? 40);
     const maxMove = opts.maxMoveMinor ?? 50_000_000_000n; // 500 CKB per run
@@ -328,16 +335,21 @@ export class LiveFiberPort implements FiberPort {
     const remote = BigInt(ch.remote_balance ?? "0x0");
     const total = local + remote;
     const base = { payerMinor: local.toString(), payeeMinor: remote.toString() };
-    if (total === 0n || local * 100n >= total * lowPct) return { action: "none", reason: "balanced", ...base };
-    // What the payee node can actually send (its view excludes its own reserve and in-flight TLCs).
-    const fromPayee = await rpc<any>(this.cfg.payee, "list_channels", { pubkey: payerKey }, 10_000);
-    const pch = (fromPayee?.channels ?? []).find((c: any) => c.channel_id === ch.channel_id) ?? (fromPayee?.channels ?? [])[0];
-    const payeeSpendable = pch ? BigInt(pch.local_balance ?? "0x0") - BigInt(pch.offered_tlc_balance ?? "0x0") : 0n;
-    let amount = total / 2n - local;
+    if (total === 0n) return { action: "none", reason: "balanced", ...base };
+    let direction: "toPayer" | "toPayee";
+    if (local * 100n < total * lowPct) direction = "toPayer";
+    else if (remote * 100n < total * lowPct) direction = "toPayee";
+    else return { action: "none", reason: "balanced", ...base };
+    // The sender's own view of what it can send (excludes its reserve and in-flight TLCs).
+    const [sender, receiver, receiverKey] = direction === "toPayer" ? [this.cfg.payee, this.cfg.payer, payerKey] : [this.cfg.payer, this.cfg.payee, payeeKey];
+    const fromSender = direction === "toPayer" ? await rpc<any>(sender, "list_channels", { pubkey: receiverKey }, 10_000) : fromPayer;
+    const sch = (fromSender?.channels ?? []).find((c: any) => c.channel_id === ch.channel_id) ?? (fromSender?.channels ?? [])[0];
+    const spendable = sch ? BigInt(sch.local_balance ?? "0x0") - BigInt(sch.offered_tlc_balance ?? "0x0") : 0n;
+    let amount = total / 2n - (direction === "toPayer" ? local : remote);
     if (amount > maxMove) amount = maxMove;
-    if (amount > payeeSpendable - 100_000_000n) amount = payeeSpendable - 100_000_000n; // keep 1 CKB margin
-    if (amount < 100_000_000n) return { action: "none", reason: "too little to move", ...base };
-    const inv = await rpc<any>(this.cfg.payer, "new_invoice", {
+    if (amount > spendable - 100_000_000n) amount = spendable - 100_000_000n; // keep 1 CKB margin
+    if (amount < 100_000_000n) return { action: "none", reason: "too little to move", direction, ...base };
+    const inv = await rpc<any>(receiver, "new_invoice", {
       amount: minorToHex(amount.toString()),
       currency: opts.network === "mainnet" ? "Fibb" : "Fibt",
       description: "evenlane rebalance",
@@ -346,14 +358,14 @@ export class LiveFiberPort implements FiberPort {
       [this.expiryField]: FINAL_EXPIRY_DELTA_16H,
     });
     const hash: string = inv?.invoice?.data?.payment_hash;
-    const sent = await rpc<any>(this.cfg.payee, "send_payment", { invoice: inv.invoice_address, max_fee_amount: MAX_FEE_1CKB, timeout: SEND_TIMEOUT_120S }, 130_000);
+    const sent = await rpc<any>(sender, "send_payment", { invoice: inv.invoice_address, max_fee_amount: MAX_FEE_1CKB, timeout: SEND_TIMEOUT_120S }, 130_000);
     let status: string = sent?.status ?? "Created";
     for (let i = 0; i < 60 && status !== "Success" && status !== "Failed"; i++) {
       await new Promise((ok) => setTimeout(ok, 1000));
-      status = (await rpc<any>(this.cfg.payee, "get_payment", { payment_hash: hash }, 10_000))?.status ?? status;
+      status = (await rpc<any>(sender, "get_payment", { payment_hash: hash }, 10_000))?.status ?? status;
     }
-    this.log(`rebalance moved ${amount} payee->payer: ${status} ${hash}`);
-    return { action: status === "Success" ? "moved" : status === "Failed" ? "failed" : "pending", amountMinor: amount.toString(), paymentHash: hash, ...base };
+    this.log(`rebalance moved ${amount} ${direction === "toPayer" ? "payee->payer" : "payer->payee"}: ${status} ${hash}`);
+    return { action: status === "Success" ? "moved" : status === "Failed" ? "failed" : "pending", direction, amountMinor: amount.toString(), paymentHash: hash, ...base };
   }
 
   async checkRoute(input: { debtorMemberId: string; creditorMemberId: string; amountMinor: string }): Promise<void> {
