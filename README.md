@@ -105,8 +105,8 @@ and from CKB testnet itself.
 | Rebalancing moved 500 CKB from the paying node to the receiving node, unattended (30 Dec) | `0x2405cd2c…2816`, payment succeeded |
 | The nodes moved to their own service and restarted; payments carried on | [`0xc5981b1a…`](https://evenlane.netlify.app/proof/0xc5981b1a8620beb6ca866bab92fe14bb776e8e2a50ff7cd5ddf852cb44fbec97) |
 
-In total, 22 payments have settled: 18 through the hosted hub and 4 in the first local run. All
-paid no fee. 19 carry a payment secret, and for each one SHA-256 of the secret equals the payment
+In total, 30 payments have settled: 26 through the hosted hub (2 of them node to node in own-node
+tabs) and 4 in the first local run. All paid no fee. 27 carry a payment secret, and for each one SHA-256 of the secret equals the payment
 hash; the other three were made before secrets were recorded. No payment has failed after sending,
 and none is pending. Amounts were deliberately small: testnet CKB, 0.4 to 3.33 CKB a payment.
 
@@ -285,7 +285,7 @@ These are stated, not hidden.
 | Unit and integration tests | every push, in CI | 99 / 99 pass |
 | Slack alerts app tests | every push, in CI | 13 / 13 pass |
 | Alert delivery to Slack (`POST /api/ops/alert-test`) | 30 Dec | delivered: the bot posted the test alert in the channel |
-| Payments settled on testnet | 22 | 22 succeeded, 0 fees, 19 with a secret that checks |
+| Payments settled on testnet | 30 | 30 succeeded, 0 fees, 27 with a secret that checks |
 | Live API check (`npm run live:api`) | see [live checks](docs/live-checks.md) | two-part payment, both proofs check |
 | Live phone check (`npm run live:phone`) | see [live checks](docs/live-checks.md) | part payment from the pay sheet, proof verified in the browser, no page errors |
 | Payment time on the hosted app | every timed run | 2.1 to 2.9 s from request to settled |
@@ -456,7 +456,7 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 | Area | Tests (CI) | CKB testnet, live |
 | --- | --- | --- |
 | Splits, netting, offsets, part payments | Verified | Verified: offset then pay (`0xe91eac45…`), two-part payments |
-| Hub-node payments: invoice, send, status, secret | Verified with the fake port | Verified: 21 payments, no fees |
+| Hub-node payments: invoice, send, status, secret | Verified with the fake port | Verified: 24 payments, no fees, in both directions across the channel |
 | Never paying twice on an unclear outcome | Verified (audit #1 to #4, review H1) | Not provoked live; no payment has been unclear |
 | Own-node payments: invoice check, secret check | Verified | Verified with two independent member nodes the hub does not control (`0x51fe2a41…`, 30 Dec) |
 | Guest-to-guest debts in hub tabs (through the organizer) | Verified | Verified: both legs paid live, including organizer to guest (`0x1c3719db…`, `0xeb218627…`) |
@@ -472,7 +472,7 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 | --- | --- |
 | A product that uses Fiber Network | Every share settles as a Fiber payment over a CKB testnet channel |
 | Working demo with a hosted interface | <https://evenlane.netlify.app>, live on testnet, no login |
-| Real Fiber transactions | 22 payments, listed with hashes and checkable secrets in [docs/testnet-evidence.md](docs/testnet-evidence.md) |
+| Real Fiber transactions | 30 payments, listed with hashes and checkable secrets in [docs/testnet-evidence.md](docs/testnet-evidence.md) |
 | Demo video | [docs/evenlane-demo.mp4](docs/evenlane-demo.mp4) |
 | Public repository | this repository |
 | Product-market fit and go-to-market | [docs/pmf.md](docs/pmf.md), [SUBMISSION.md](SUBMISSION.md) |
