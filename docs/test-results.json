@@ -1,30 +1,30 @@
 {
-  "when": "2026-12-30 01:12 UTC",
-  "commit": "03ecc92",
+  "when": "2026-12-30 01:42 UTC",
+  "commit": "1afb537",
   "dirty": false,
   "node": "v22.23.5",
-  "ms": 7909,
-  "passed": 112,
-  "total": 112,
+  "ms": 6460,
+  "passed": 115,
+  "total": 115,
   "steps": [
     {
       "name": "Typecheck (hub, packages, web)",
       "status": "pass",
-      "ms": 638
+      "ms": 454
     },
     {
       "name": "App tests (money rules, Fiber adapter, hub)",
       "status": "pass",
-      "ms": 4737,
-      "detail": "99/99 tests pass in 13 files",
+      "ms": 3856,
+      "detail": "102/102 tests pass in 13 files",
       "files": [
         {
           "file": "packages/fiber-port/test/fiber-port.test.ts",
-          "ms": 369,
+          "ms": 251,
           "cases": [
             {
               "name": "fake adapter (test double): 0x hashes, immediate success, amount check",
-              "ms": 4,
+              "ms": 7,
               "status": "pass"
             },
             {
@@ -46,26 +46,26 @@
         },
         {
           "file": "packages/fiber-port/test/live.test.ts",
-          "ms": 395,
+          "ms": 308,
           "cases": [
             {
               "name": "createInvoice lets the payee node generate the secret, and returns the node's hash and payee key",
-              "ms": 36,
+              "ms": 27,
               "status": "pass"
             },
             {
               "name": "createInvoice retries once with final_cltv when the field is unknown, and failures are notSent",
-              "ms": 2,
+              "ms": 1,
               "status": "pass"
             },
             {
               "name": "payInvoice refuses a mismatched amount or currency before sending",
-              "ms": 2,
+              "ms": 1,
               "status": "pass"
             },
             {
               "name": "send_payment refused and no session on the node -> PAYMENT_REJECTED, notSent, no URL in the public message",
-              "ms": 3,
+              "ms": 2,
               "status": "pass"
             },
             {
@@ -75,27 +75,27 @@
             },
             {
               "name": "send_payment errored but the node has a session -> its real status is returned",
-              "ms": 2,
+              "ms": 1,
               "status": "pass"
             },
             {
               "name": "getPayment maps status and hex fee; unknown hash -> PAYMENT_NOT_FOUND; node text is sanitized",
-              "ms": 3,
+              "ms": 1,
               "status": "pass"
             },
             {
               "name": "review H1: a payment is checked on the node that sent it; not-found counts only from that same node",
-              "ms": 5,
+              "ms": 4,
               "status": "pass"
             },
             {
               "name": "checkRoute: unbound, cap, not ready, insufficient balance, ok",
-              "ms": 2,
+              "ms": 1,
               "status": "pass"
             },
             {
               "name": "the member map file is re-read only when it changes",
-              "ms": 3,
+              "ms": 1,
               "status": "pass"
             },
             {
@@ -110,12 +110,17 @@
             },
             {
               "name": "parseInvoice reads amount, hash, payee key and expiry; a node parse error is BAD_INVOICE",
-              "ms": 2,
+              "ms": 1,
               "status": "pass"
             },
             {
               "name": "rebalance pays a payer-node invoice from the payee node when the payer side is low",
               "ms": 2,
+              "status": "pass"
+            },
+            {
+              "name": "rebalance tops up the payee node from the payer node when the payee side is low",
+              "ms": 1,
               "status": "pass"
             },
             {
@@ -127,11 +132,11 @@
         },
         {
           "file": "packages/ledger/test/ledger.test.ts",
-          "ms": 398,
+          "ms": 235,
           "cases": [
             {
               "name": "splitEqual 10 CKB across ada/bao/cho matches spec §7.2",
-              "ms": 5,
+              "ms": 1,
               "status": "pass"
             },
             {
@@ -141,12 +146,12 @@
             },
             {
               "name": "obligations drop the payer's own share (§7.2)",
-              "ms": 9,
+              "ms": 0,
               "status": "pass"
             },
             {
               "name": "netting matches spec §7.3",
-              "ms": 1,
+              "ms": 0,
               "status": "pass"
             },
             {
@@ -156,7 +161,7 @@
             },
             {
               "name": "exact split validation (§7.5)",
-              "ms": 1,
+              "ms": 0,
               "status": "pass"
             },
             {
@@ -171,28 +176,33 @@
             },
             {
               "name": "display formatting and parsing never use floats",
-              "ms": 5,
+              "ms": 0,
               "status": "pass"
             },
             {
               "name": "offsets cancel two-way debt so what is left to pay equals the net view",
-              "ms": 2,
+              "ms": 1,
               "status": "pass"
             },
             {
               "name": "offsets skip locked obligations and a reversing receipt cancels fully",
-              "ms": 1,
+              "ms": 0,
+              "status": "pass"
+            },
+            {
+              "name": "routing through the organizer keeps every balance and leaves no guest-to-guest debt",
+              "ms": 0,
               "status": "pass"
             }
           ]
         },
         {
           "file": "apps/hub/test/direct.test.ts",
-          "ms": 1135,
+          "ms": 953,
           "cases": [
             {
               "name": "a share owed to someone with their own node settles node to node, with the hub only checking",
-              "ms": 187,
+              "ms": 175,
               "status": "pass"
             },
             {
@@ -202,105 +212,110 @@
             },
             {
               "name": "a cancelled invoice that was paid anyway still settles when the secret is handed in",
-              "ms": 19,
+              "ms": 16,
               "status": "pass"
             },
             {
-              "name": "organizer mode limits guests in hub tabs only; own-node tabs let anyone owe anyone",
-              "ms": 18,
+              "name": "organizer mode routes guest debts through the organizer in hub tabs only; own-node tabs pay directly",
+              "ms": 15,
               "status": "pass"
             },
             {
               "name": "a hub tab never takes a member's node, so nobody is stranded",
-              "ms": 11,
+              "ms": 10,
               "status": "pass"
             },
             {
               "name": "in an own-node tab, someone who is still owed cannot disconnect their node",
-              "ms": 30,
+              "ms": 29,
               "status": "pass"
             },
             {
               "name": "an invoice for part of a share settles that part; the rest stays open",
-              "ms": 36,
+              "ms": 29,
               "status": "pass"
             },
             {
               "name": "the proof page says when the person paid confirmed it, rather than the payer's node",
-              "ms": 21,
+              "ms": 26,
               "status": "pass"
             },
             {
               "name": "a node can't be swapped while an invoice from it is open, and the key is validated",
-              "ms": 21,
+              "ms": 14,
               "status": "pass"
             },
             {
               "name": "replaying the event log rebuilds direct payments exactly",
-              "ms": 15,
+              "ms": 14,
+              "status": "pass"
+            },
+            {
+              "name": "with hub-node tabs off (mainnet), only own-node tabs start and old hub tabs send nothing",
+              "ms": 30,
               "status": "pass"
             }
           ]
         },
         {
           "file": "apps/hub/test/fiber-transfer.test.ts",
-          "ms": 3878,
+          "ms": 3179,
           "cases": [
             {
               "name": "node state moves exactly once and the source can never start again",
-              "ms": 568,
+              "ms": 391,
               "status": "pass"
             },
             {
               "name": "a receiver that drops mid-transfer leaves the source for a retry",
-              "ms": 2675,
+              "ms": 2285,
               "status": "pass"
             },
             {
               "name": "the source is retired only on a matching confirmation; a wrong checksum keeps it",
-              "ms": 343,
+              "ms": 294,
               "status": "pass"
             }
           ]
         },
         {
           "file": "apps/hub/test/http.test.ts",
-          "ms": 1142,
+          "ms": 907,
           "cases": [
             {
               "name": "create, join, receipt, pay against the fake Fiber; second pay is ALREADY_PAID",
-              "ms": 195,
+              "ms": 158,
               "status": "pass"
             },
             {
               "name": "auth and validation errors",
-              "ms": 24,
+              "ms": 22,
               "status": "pass"
             },
             {
               "name": "replay rebuilds the projection exactly",
-              "ms": 19,
+              "ms": 26,
               "status": "pass"
             },
             {
               "name": "live-style errors: unbound node -> 409, pending -> 202 then sweeper settles",
-              "ms": 52,
+              "ms": 47,
               "status": "pass"
             }
           ]
         },
         {
           "file": "apps/hub/test/limits.test.ts",
-          "ms": 1157,
+          "ms": 881,
           "cases": [
             {
-              "name": "organizer mode: a guest cannot create debts between guests, but can split with the organizer",
-              "ms": 186,
+              "name": "organizer mode: a guest's receipt shared with other guests settles through the organizer",
+              "ms": 156,
               "status": "pass"
             },
             {
               "name": "default mode allows guest-to-guest splits",
-              "ms": 16,
+              "ms": 13,
               "status": "pass"
             },
             {
@@ -310,24 +325,24 @@
             },
             {
               "name": "hub-wide daily budget counts every tab",
-              "ms": 23,
-              "status": "pass"
-            },
-            {
-              "name": "pay route has its own hourly limit per client",
               "ms": 18,
               "status": "pass"
             },
             {
+              "name": "pay route has its own hourly limit per client",
+              "ms": 15,
+              "status": "pass"
+            },
+            {
               "name": "settled payments carry a settle time, and stats use it; people who left are not counted",
-              "ms": 27,
+              "ms": 19,
               "status": "pass"
             }
           ]
         },
         {
           "file": "apps/hub/test/node-log-watch.test.ts",
-          "ms": 273,
+          "ms": 209,
           "cases": [
             {
               "name": "parses fnn's coloured ERROR lines and ignores the rest",
@@ -336,73 +351,73 @@
             },
             {
               "name": "sends one alert per module per hour, with the ops token",
-              "ms": 19,
+              "ms": 17,
               "status": "pass"
             },
             {
               "name": "never throws: an unreachable hub or a missing token only skips the alert",
-              "ms": 2,
+              "ms": 0,
               "status": "pass"
             }
           ]
         },
         {
           "file": "apps/hub/test/partial-alerts.test.ts",
-          "ms": 2296,
+          "ms": 2008,
           "cases": [
             {
               "name": "a share can be paid in parts; each part settles only itself",
-              "ms": 309,
+              "ms": 184,
               "status": "pass"
             },
             {
               "name": "spending limits are shown to people and say how much can be paid now",
-              "ms": 37,
+              "ms": 25,
               "status": "pass"
             },
             {
               "name": "a payment the node keeps reporting in flight is flagged, alerted once, and listed for the operator",
-              "ms": 33,
+              "ms": 26,
               "status": "pass"
             },
             {
               "name": "two sweeps at once do not double up",
-              "ms": 63,
+              "ms": 54,
               "status": "pass"
             },
             {
               "name": "the operator can archive a test tab: it leaves the public counts and can no longer be joined",
-              "ms": 34,
+              "ms": 23,
               "status": "pass"
             },
             {
               "name": "people see plain messages for bad input",
-              "ms": 11,
+              "ms": 22,
               "status": "pass"
             },
             {
               "name": "alerts go to a generic webhook as JSON with text and content, once per hour per payment",
-              "ms": 31,
+              "ms": 26,
               "status": "pass"
             },
             {
               "name": "Slack gets only text, Discord only content; the test alert reports delivery",
-              "ms": 13,
+              "ms": 12,
               "status": "pass"
             },
             {
               "name": "operator evidence lists every payment and the nodes' report, and the alert test runs; both need the token",
-              "ms": 38,
+              "ms": 27,
               "status": "pass"
             },
             {
               "name": "the Slack app on Railway's private network gets the alert with the shared bearer token; other plain http is refused",
-              "ms": 18,
+              "ms": 17,
               "status": "pass"
             },
             {
               "name": "a failed delivery is retried until it gets through",
-              "ms": 52,
+              "ms": 50,
               "status": "pass"
             },
             {
@@ -422,88 +437,88 @@
             },
             {
               "name": "the hourly limit survives a restart, and a short shared token turns the webhook off",
-              "ms": 12,
+              "ms": 14,
               "status": "pass"
             },
             {
               "name": "node errors and Railway deploy failures become alerts; both routes are protected",
-              "ms": 27,
+              "ms": 38,
               "status": "pass"
             },
             {
               "name": "alert text leaves out the internal key and empty fields",
-              "ms": 12,
+              "ms": 11,
               "status": "pass"
             }
           ]
         },
         {
           "file": "apps/hub/test/payments.test.ts",
-          "ms": 3040,
+          "ms": 2506,
           "cases": [
             {
               "name": "audit #1: an unclear send_payment outcome stays pending, blocks a retry, and pays once",
-              "ms": 268,
+              "ms": 220,
               "status": "pass"
             },
             {
               "name": "audit #2: two Pay requests at once send one payment",
-              "ms": 130,
+              "ms": 117,
               "status": "pass"
             },
             {
               "name": "audit #3: the sweeper does not race the pay flow; the flow reports the real result",
-              "ms": 43,
+              "ms": 46,
               "status": "pass"
             },
             {
               "name": "audit #3b: writing the node's answer twice is harmless, and a late success is kept as an overpayment",
-              "ms": 32,
+              "ms": 30,
               "status": "pass"
             },
             {
               "name": "audit #4: a hash the payer node never saw fails only after the grace period; node errors are logged, not swallowed",
-              "ms": 53,
+              "ms": 42,
               "status": "pass"
             },
             {
               "name": "audit: node URLs never reach the client, in errors or in stored payments",
-              "ms": 62,
+              "ms": 43,
               "status": "pass"
             },
             {
               "name": "audit: amounts above u128 and oversized share lists are rejected",
-              "ms": 54,
-              "status": "pass"
-            },
-            {
-              "name": "audit: debts both ways cancel, so Pay charges the netted amount; replay agrees",
               "ms": 26,
               "status": "pass"
             },
             {
+              "name": "audit: debts both ways cancel, so Pay charges the netted amount; replay agrees",
+              "ms": 18,
+              "status": "pass"
+            },
+            {
               "name": "audit: no offset touches a share whose payment is in flight",
-              "ms": 85,
+              "ms": 86,
               "status": "pass"
             },
             {
               "name": "audit: equal split over chosen participants; strangers rejected",
-              "ms": 27,
+              "ms": 32,
               "status": "pass"
             },
             {
               "name": "audit: leaving a tab, member cap, join preview gives the trip id",
-              "ms": 82,
+              "ms": 68,
               "status": "pass"
             },
             {
               "name": "audit: the trip view is versioned (304 when unchanged) and API answers are not cached",
-              "ms": 31,
+              "ms": 22,
               "status": "pass"
             },
             {
               "name": "audit: security headers and rate limiting",
-              "ms": 16,
+              "ms": 20,
               "status": "pass"
             },
             {
@@ -513,66 +528,66 @@
             },
             {
               "name": "review H1: a payment inferred as never sent is re-checked, and a late success is recorded (as an overpayment if re-paid)",
-              "ms": 46,
-              "status": "pass"
-            },
-            {
-              "name": "review M2: a payment that cannot be checked for too long is flagged for the operator, stays locked, and can be resolved",
-              "ms": 28,
-              "status": "pass"
-            },
-            {
-              "name": "review L3/L4: a share being paid is listed on its own; Pay charges only the confirmed amount",
               "ms": 32,
               "status": "pass"
             },
             {
+              "name": "review M2: a payment that cannot be checked for too long is flagged for the operator, stays locked, and can be resolved",
+              "ms": 26,
+              "status": "pass"
+            },
+            {
+              "name": "review L3/L4: a share being paid is listed on its own; Pay charges only the confirmed amount",
+              "ms": 36,
+              "status": "pass"
+            },
+            {
               "name": "review M1: a forged X-Forwarded-For does not get around the rate limit",
-              "ms": 24,
+              "ms": 35,
               "status": "pass"
             },
             {
               "name": "rate limits count per CLIENT_IP_HEADER address when set (Railway's x-real-ip)",
-              "ms": 29,
+              "ms": 13,
               "status": "pass"
             }
           ]
         },
         {
           "file": "apps/hub/test/proof.test.ts",
-          "ms": 1340,
+          "ms": 963,
           "cases": [
             {
               "name": "a settled payment stores the payer node's secret and serves a checkable proof",
-              "ms": 211,
+              "ms": 159,
               "status": "pass"
             },
             {
               "name": "a preimage that does not match the hash is not stored",
-              "ms": 32,
+              "ms": 15,
               "status": "pass"
             },
             {
               "name": "the operator freeze switch refuses new payments and sends nothing",
-              "ms": 25,
+              "ms": 15,
               "status": "pass"
             }
           ]
         },
         {
           "file": "apps/hub/test/retry-race.test.ts",
-          "ms": 1835,
+          "ms": 1701,
           "cases": [
             {
               "name": "a retry does not send after an earlier attempt settles the share mid-flight",
-              "ms": 177,
+              "ms": 150,
               "status": "pass"
             }
           ]
         },
         {
           "file": "apps/hub/test/s3-put.test.ts",
-          "ms": 191,
+          "ms": 163,
           "cases": [
             {
               "name": "SigV4 test suite: get-vanilla",
@@ -596,22 +611,22 @@
     {
       "name": "Web app build",
       "status": "pass",
-      "ms": 1347
+      "ms": 1144
     },
     {
       "name": "Slack app lint",
       "status": "pass",
-      "ms": 62
+      "ms": 56
     },
     {
       "name": "Slack app tests",
       "status": "pass",
-      "ms": 242,
+      "ms": 201,
       "detail": "13/13 tests pass in 3 files",
       "files": [
         {
           "file": "integrations/slack/tests/alerts.spec.js",
-          "ms": 242,
+          "ms": 200,
           "cases": [
             {
               "name": "checks the bearer token in constant time",
@@ -625,12 +640,12 @@
             },
             {
               "name": "posts an authorized alert to the channel",
-              "ms": 32,
+              "ms": 27,
               "status": "pass"
             },
             {
               "name": "refuses a missing or wrong token, bad JSON and an empty alert",
-              "ms": 14,
+              "ms": 12,
               "status": "pass"
             },
             {
@@ -640,14 +655,14 @@
             },
             {
               "name": "refuses alerts when ALERT_TOKEN is shorter than 32 characters",
-              "ms": 11,
+              "ms": 10,
               "status": "pass"
             }
           ]
         },
         {
           "file": "integrations/slack/tests/events/app-home-opened.spec.js",
-          "ms": 138,
+          "ms": 115,
           "cases": [
             {
               "name": "publishes the status view to the user who opened the Home tab",
@@ -673,7 +688,7 @@
         },
         {
           "file": "integrations/slack/tests/status.spec.js",
-          "ms": 126,
+          "ms": 106,
           "cases": [
             {
               "name": "is unhealthy before the first Slack connection",
@@ -697,13 +712,13 @@
     {
       "name": "Dependency audit (app)",
       "status": "pass",
-      "ms": 461,
+      "ms": 380,
       "detail": "0 vulnerabilities in production dependencies"
     },
     {
       "name": "Dependency audit (Slack app)",
       "status": "pass",
-      "ms": 416,
+      "ms": 365,
       "detail": "0 vulnerabilities in production dependencies"
     }
   ]
