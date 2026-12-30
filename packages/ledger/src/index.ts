@@ -114,6 +114,36 @@ export function issueObligations(args: {
   return out;
 }
 
+/**
+ * Route every debt between two members who are not the hub through the hub member (the organizer of
+ * a tab paid through the hub's nodes, where guests share one node and cannot pay each other).
+ * "Cho owes Bao 2" becomes "Cho owes Ada 2" and "Ada owes Bao 2". Obligations of one receipt that end
+ * up with the same debtor and creditor are merged, so a guest's receipt shared by three guests issues
+ * one debt from the organizer to that guest. Every member's balance is unchanged.
+ */
+export function routeThroughHub(obligations: Obligation[], hubId: string, newId: () => string): Obligation[] {
+  const merged = new Map<string, Obligation>();
+  const add = (from: string, to: string, amount: bigint, like: Obligation, keepId: boolean) => {
+    if (from === to || amount === 0n) return;
+    const key = `${like.receiptId}\u0000${from}\u0000${to}`;
+    const have = merged.get(key);
+    if (have) {
+      have.amountMinor = (parseMinor(have.amountMinor) + amount).toString();
+      return;
+    }
+    merged.set(key, { ...like, id: keepId ? like.id : newId(), fromMemberId: from, toMemberId: to, amountMinor: amount.toString(), settledMinor: "0", status: "open" });
+  };
+  for (const o of obligations) {
+    const amount = parseMinor(o.amountMinor);
+    if (o.fromMemberId === hubId || o.toMemberId === hubId) add(o.fromMemberId, o.toMemberId, amount, o, true);
+    else {
+      add(o.fromMemberId, hubId, amount, o, false);
+      add(hubId, o.toMemberId, amount, o, false);
+    }
+  }
+  return [...merged.values()];
+}
+
 // ---------- netting (§7.3) ----------
 
 export type NetEdge = { debtorId: string; creditorId: string; amountMinor: bigint; obligationIds: string[] };

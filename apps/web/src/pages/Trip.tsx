@@ -275,11 +275,11 @@ function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripV
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // On the hosted demo every debt runs to or from the organizer (the first member), so a guest
-  // splits only with the organizer. The hub enforces this too.
+  // On the hosted demo guests share one node, so the hub settles a debt between two guests through
+  // the organizer (the first member): the guest pays the organizer, the organizer pays the other guest.
   const organizer = view.members[0];
-  const guestLimited = organizerOnly && !!organizer && organizer.id !== view.me.id;
-  const people = view.members.filter((m) => !m.leftAt && (!guestLimited || m.id === view.me.id || m.id === organizer.id));
+  const viaOrganizer = organizerOnly && !!organizer && organizer.id !== view.me.id;
+  const people = view.members.filter((m) => !m.leftAt);
   const sharing = people.filter((m) => !excluded.has(m.id));
   const alone = people.length < 2;
 
@@ -319,10 +319,7 @@ function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripV
       }
     } else {
       if (sharing.length === 0) return setError("Pick at least one person to share this receipt.");
-      // Send the list whenever it is narrower than the whole tab: a guest on the hosted demo sees
-      // only themselves and the organizer, so "everyone ticked" there still means just those two.
-      const active = view.members.filter((m) => !m.leftAt).length;
-      if (excluded.size > 0 || sharing.length !== active) participants = sharing.map((m) => m.id);
+      if (excluded.size > 0) participants = sharing.map((m) => m.id);
     }
     setBusy(true);
     try {
@@ -350,8 +347,8 @@ function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripV
         <p className="muted">Send the invite link first. You need at least one other person to split with.</p>
       ) : (
         <form onSubmit={submit} className="form">
-          {guestLimited && (
-            <p className="muted small">On this hosted demo, guests split receipts with the organizer, {organizer.displayName}, who settles with everyone.</p>
+          {viaOrganizer && (
+            <p className="muted small">On this hosted demo, money between guests goes through the organizer: whoever owes you pays {organizer.displayName}, and {organizer.displayName} pays you.</p>
           )}
           <div className="row">
             <label className="grow">

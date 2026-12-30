@@ -31,19 +31,24 @@ async function tab(call: ReturnType<typeof setup>["call"]) {
 const owedBy = async (call: any, tripId: string, who: { id: string; token: string }) =>
   (await call("GET", `/api/trips/${tripId}`, undefined, who.token)).body.obligations.find((o: any) => o.fromMemberId === who.id && o.status === "open");
 
-test("organizer mode: a guest cannot create debts between guests, but can split with the organizer", async () => {
+test("organizer mode: a guest's receipt shared with other guests settles through the organizer", async () => {
   const { call } = setup({ settlement: "organizer" });
   const { tripId, ada, bao, cho } = await tab(call);
+  // Bao pays 3 CKB for all three: Ada owes Bao 1, Cho owes Bao 1. Cho's debt goes through Ada.
   const all = await call("POST", `/api/trips/${tripId}/receipts`, { totalMinor: "300000000", memo: "taxi", splitMode: "equal" }, bao.token);
-  assert.equal(all.status, 422);
-  assert.equal(all.body.error, "GUEST_TO_GUEST");
-  const ok = await call("POST", `/api/trips/${tripId}/receipts`, { totalMinor: "200000000", memo: "taxi", splitMode: "equal", participants: [bao.id, ada.id] }, bao.token);
-  assert.equal(ok.status, 201);
-  // The organizer can still split with everyone.
-  assert.equal((await call("POST", `/api/trips/${tripId}/receipts`, { totalMinor: "300000000", memo: "dinner", splitMode: "equal" }, ada.token)).status, 201);
-  // Exact split naming another guest is refused too.
+  assert.equal(all.status, 201);
+  const pairs = all.body.obligations.map((o: any) => [o.fromMemberId, o.toMemberId, o.amountMinor]).sort();
+  assert.deepEqual(pairs, [[ada.id, bao.id, "200000000"], [cho.id, ada.id, "100000000"]].sort());
+  // Exact split between two guests is routed the same way.
   const ex = await call("POST", `/api/trips/${tripId}/receipts`, { totalMinor: "100", memo: "x", splitMode: "exact", shares: [{ memberId: bao.id, amountMinor: "50" }, { memberId: cho.id, amountMinor: "50" }] }, bao.token);
-  assert.equal(ex.body.error, "GUEST_TO_GUEST");
+  assert.equal(ex.status, 201);
+  assert.ok(ex.body.obligations.every((o: any) => o.fromMemberId === ada.id || o.toMemberId === ada.id));
+  // Both directions settle: Cho pays Ada, and Ada pays Bao.
+  for (const who of [cho, ada]) {
+    const ob = (await call("GET", `/api/trips/${tripId}`, undefined, who.token)).body.obligations.find((o: any) => o.fromMemberId === who.id && o.status === "open");
+    const paid = await call("POST", `/api/trips/${tripId}/obligations/${ob.id}/pay`, {}, who.token);
+    assert.equal(paid.status, 200, JSON.stringify(paid.body));
+  }
   assert.equal((await call("GET", "/api/health")).body.settlement, "organizer");
 });
 

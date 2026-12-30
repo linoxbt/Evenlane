@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Obligation } from "@evenlane/shared";
 import {
   splitEqual, splitExact, issueObligations, netEdges, settle, minorToHex, hexToMinor,
-  formatMinor, parseDisplayAmount, LedgerError, computeOffsets, applyOffset,
+  formatMinor, parseDisplayAmount, LedgerError, computeOffsets, applyOffset, routeThroughHub,
 } from "../src/index.ts";
 
 const ADA = "m_ada", BAO = "m_bao", CHO = "m_cho";
@@ -137,4 +137,27 @@ test("offsets skip locked obligations and a reversing receipt cancels fully", ()
   assert.throws(() => applyOffset(a[0], "6"), { code: "BAD_OFFSET" });
   // a paid obligation cannot then be settled by a payment
   assert.throws(() => settle(applyOffset(a[0], "5"), "5"), { code: "ALREADY_PAID" });
+});
+
+test("routing through the organizer keeps every balance and leaves no guest-to-guest debt", () => {
+  let n = 0;
+  const id = () => `o${++n}`;
+  // Bao (a guest) pays 9 CKB for Ada (organizer), Bao and Cho: Ada owes 3, Cho owes 3.
+  const obs = issueObligations({ tripId: "t", receiptId: "r", payerId: BAO, shares: splitEqual(900_000_000n, [ADA, BAO, CHO]), createdAt: "x", newId: id });
+  const routed = routeThroughHub(obs, ADA, id);
+  assert.ok(routed.every((o) => o.fromMemberId === ADA || o.toMemberId === ADA), "every debt involves the organizer");
+  const bal = (list: typeof obs) => {
+    const b = new Map<string, bigint>();
+    for (const o of list) {
+      b.set(o.fromMemberId, (b.get(o.fromMemberId) ?? 0n) - BigInt(o.amountMinor));
+      b.set(o.toMemberId, (b.get(o.toMemberId) ?? 0n) + BigInt(o.amountMinor));
+    }
+    return [...b].filter(([, v]) => v !== 0n).sort();
+  };
+  assert.deepEqual(bal(routed), bal(obs));
+  // Cho owes Ada 3; Ada owes Bao 6 (her own 3 plus Cho's 3), merged into one debt.
+  assert.deepEqual(routed.map((o) => [o.fromMemberId, o.toMemberId, o.amountMinor]).sort(), [[ADA, BAO, "600000000"], [CHO, ADA, "300000000"]].sort());
+  // A debt that already involves the organizer keeps its id; obligations from the organizer's own receipts pass unchanged.
+  const own = issueObligations({ tripId: "t", receiptId: "r2", payerId: ADA, shares: splitEqual(600_000_000n, [ADA, BAO, CHO]), createdAt: "x", newId: id });
+  assert.deepEqual(routeThroughHub(own, ADA, id), own);
 });

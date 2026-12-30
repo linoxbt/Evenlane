@@ -313,7 +313,7 @@ export const FAQ: [string, string][] = [
   ["Can I pay part of a share?", "Yes. Choose how much to pay now; the rest stays open. Large shares on the hosted demo are paid in parts anyway, because the demo caps each payment and the daily total."],
   ["What if the connection drops while paying?", "The payment stays pending and Evenlane keeps checking with the node that sent it. You can't pay the same share again until that node gives an answer, so it is never paid twice."],
   ["Who holds the money?", "You choose when you start a tab. In a tab where everyone uses their own Fiber node, each person is paid straight to their node and Evenlane never holds the money. In a tab on the hub's nodes (no setup), this hosted version pays through two shared testnet nodes the server runs: the organizer is paid on one and guests pay from the other, so the server holds those funds."],
-  ["Can guests pay each other?", "In a tab where everyone uses their own node, yes: anyone can owe anyone. In a tab on the hub's nodes, guests all pay from the same node, so they split receipts with the organizer only."],
+  ["Can guests pay each other?", "In a tab where everyone uses their own node, yes: anyone can owe anyone. In a tab on the hub's nodes, guests all pay from the same node, so a debt between two guests is settled through the organizer: the guest pays the organizer, and the organizer pays the guest who was owed. Everyone's balance comes out the same."],
   ["What does it cost?", "Nothing to use. A direct channel payment has no routing fee."],
   ["Is the code open?", "Yes. The full source, tests and deployment files are on GitHub."],
 ];
