@@ -2,6 +2,19 @@
 
 Dates are UTC. Evenlane runs on CKB testnet only.
 
+## 1.5.0 (30 December 2026)
+
+- **Guests can owe guests in hosted tabs.** A debt between two guests is settled through the organizer
+  (the guest pays the organizer, the organizer pays the guest who was owed); balances are unchanged.
+  Verified live in both directions (`npm run live:guests`).
+- **Rebalancing works both ways** and has moved funds live: 500 CKB toward the receiving node.
+- **Own nodes, proven live.** Two independent member nodes, funded from the faucet, settled a share
+  through the hosted hub node to node (`npm run live:own-nodes`, `scripts/member-nodes.ts`).
+- **No custody on mainnet.** Hub-node tabs are refused on mainnet and with `EVENLANE_HUB_TABS=0`; the web
+  app then offers own-node tabs only.
+- **Restore drill.** `scripts/backup-drill.mjs` proves a backup restores; it passed on the newest one.
+- Railway services are linked to `main` again so pushes deploy them.
+
 ## 1.4.0 (30 December 2026)
 
 - **`pnpm verify`.** One command runs the type check, all 112 tests, the web build, the Slack app's lint

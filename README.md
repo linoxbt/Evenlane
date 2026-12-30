@@ -100,6 +100,9 @@ and from CKB testnet itself.
 | Own-node mode: the invoice from the payee's node, the secret handed in by the payer and checked by the hub | [`0x0f3ca218…`](https://evenlane.netlify.app/proof/0x0f3ca21883a3acb6b4da1c6e1cbf13b3afe3c0ffc0c03598f7485ba9ec1c6db3) |
 | A 1.5 CKB share paid in two parts through the API (1 + 0.5 CKB, 2.3 s and 2.1 s) | [`0x829de1b5…`](https://evenlane.netlify.app/proof/0x829de1b5601f232ff498b1ed24c01f84ed16fd4cf71459410581218495537e0e) · [`0x1ac3b636…`](https://evenlane.netlify.app/proof/0x1ac3b6360706f861ca50516598623b34fb26aca990cbf7ff59a33f3b5c7e0a9e) |
 | 0.4 CKB of a 1 CKB share paid from the pay sheet on a phone (2.9 s), proof verified in the browser | [`0x3ccf0bb4…`](https://evenlane.netlify.app/proof/0x3ccf0bb4174dc8983ed0de7340a39baa53733a8045780cf89c6bb169341fc91d) |
+| Two independent member nodes (not the hub's), funded from the faucet, pay 1 CKB node to node in 1.0 s; the hub sent nothing, refused a wrong secret, accepted the real one | [`0x51fe2a41…`](https://evenlane.netlify.app/proof/0x51fe2a4164580d97e2bfb49b6f5c335545c890738d0d9b7d86eadc81203d9c39) |
+| A guest's debt to another guest settled through the organizer: Cho pays Ada 1 CKB, Ada pays Bao 2 CKB back over the channel (2.2 s each) | [`0x1c3719db…`](https://evenlane.netlify.app/proof/0x1c3719dbe74a64cc95bb1cb82920097f8ed082173fd525d36ed0c3d6e8a47450) · [`0xeb218627…`](https://evenlane.netlify.app/proof/0xeb218627f1df1c0f9c6bfefa5176750557ca94237b0e54258000f76152f2021f) |
+| Rebalancing moved 500 CKB from the paying node to the receiving node, unattended (30 Dec) | `0x2405cd2c…2816`, payment succeeded |
 | The nodes moved to their own service and restarted; payments carried on | [`0xc5981b1a…`](https://evenlane.netlify.app/proof/0xc5981b1a8620beb6ca866bab92fe14bb776e8e2a50ff7cd5ddf852cb44fbec97) |
 
 In total, 22 payments have settled: 18 through the hosted hub and 4 in the first local run. All
@@ -218,7 +221,7 @@ flowchart LR
 | Setup | each member connects their node's pubkey | none |
 | A payment | the person owed creates an invoice on their node; the person who owes pays it from theirs and hands in the secret | the hub creates the invoice on node b and pays it from node a |
 | What the hub checks | the invoice is signed by the connected node, on the right network, for no more than is left; SHA-256 of the secret equals the hash | the payer node's `get_payment` reports `Success`; the secret it learned hashes to the payment hash |
-| Who can owe whom | anyone | guests owe the organizer (one paying node) |
+| Who can owe whom | anyone | anyone; a debt between two guests is settled through the organizer (guests share one paying node) |
 
 ### One payment, step by step (hub nodes)
 
@@ -262,14 +265,16 @@ Each invariant is enforced in code and attacked by a named test.
 These are stated, not hidden.
 
 - **Hub-node tabs are custodial.** The hub controls both nodes, so it could pay itself. That is fine for a
-  testnet demo and is why own-node tabs exist; it is not a design for real money.
+  testnet demo and is why own-node tabs exist. The hub refuses hub-node tabs on mainnet
+  (`EVENLANE_NETWORK=mainnet`, no override) and when `EVENLANE_HUB_TABS=0`; only own-node tabs run then.
 - **The payer's node reports honestly.** The hub settles on `get_payment`. A proof page shows a secret that
   only the paid node could have made, but in a hub-node tab both nodes belong to the hub.
 - **In own-node tabs the hub trusts the secret, not the person.** A secret that hashes to the invoice's hash
   proves the paid node released it, which it does only on payment.
 - **One database file.** The event log lives on one Railway volume. It can be rebuilt from events, but
   there is no second copy of the database yet.
-- **Channel backups are taken at boot.** Payments after the last boot are not in the newest backup; see
+- **Channel backups are taken at boot.** Payments after the last boot are not in the newest backup;
+  `scripts/backup-drill.mjs` checks a backup can be restored (it passed on the 30 Dec backup); see
   [docs/operations.md](docs/operations.md).
 
 ## Results
@@ -374,7 +379,8 @@ All settings are environment variables; [.env.example](.env.example) lists every
 | `EVENLANE_DAILY_BUDGET_MINOR`, `EVENLANE_TAB_DAILY_CAP_MINOR` | most the hub sends per 24 h, in all (500 CKB) and per tab (60 CKB) |
 | `PAY_LIMIT_PER_HOUR`, `RATE_LIMIT_PER_MIN` | payments per hour and requests per minute per client |
 | `EVENLANE_PAYMENTS_FROZEN` | `1`: send nothing and pause the rebalancer (while restoring nodes) |
-| `EVENLANE_REBALANCE`, `EVENLANE_REBALANCE_EVERY_MS` | move funds back to the paying node when its side falls below 40% |
+| `EVENLANE_REBALANCE`, `EVENLANE_REBALANCE_EVERY_MS` | top up whichever node's side of the channel falls below 40% |
+| `EVENLANE_HUB_TABS` | `0`: own-node tabs only (always the case on mainnet) |
 | `EVENLANE_ALERT_WEBHOOK_URL`, `EVENLANE_ALERT_WEBHOOK_TOKEN` | where alerts go: the Evenlane Slack app on the private network (with its shared token, 32+ characters), or a Slack or Discord incoming webhook |
 | `EVENLANE_ALERT_SLACK_BOT_TOKEN`, `EVENLANE_ALERT_SLACK_CHANNEL` | fallback: post straight to Slack when the Slack app can't take an alert |
 | `EVENLANE_RAILWAY_WEBHOOK_TOKEN` | secret path segment for Railway's deploy-failure webhook |
@@ -441,8 +447,8 @@ docs/                  testnet evidence, live checks, operations, spec, product 
   [docs/test-results.md](docs/test-results.md).
 - **CI:** `pnpm verify` on a fresh pnpm install and `npm run verify` on the npm install the deploys use,
   on every push ([workflow](.github/workflows/ci.yml)).
-- **Live checks:** `npm run live:api` and `npm run live:phone` exercise the hosted app with real testnet
-  payments and log every run.
+- **Live checks:** `npm run live:api`, `live:phone`, `live:guests` and `live:own-nodes` exercise the
+  hosted app with real testnet payments and log every run.
 - **Code:** strict TypeScript, a pure ledger, one module per page, one boundary to Fiber.
 
 ## Verification status
@@ -452,12 +458,13 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 | Splits, netting, offsets, part payments | Verified | Verified: offset then pay (`0xe91eac45…`), two-part payments |
 | Hub-node payments: invoice, send, status, secret | Verified with the fake port | Verified: 21 payments, no fees |
 | Never paying twice on an unclear outcome | Verified (audit #1 to #4, review H1) | Not provoked live; no payment has been unclear |
-| Own-node payments: invoice check, secret check | Verified | Verified with the hub's two nodes standing in for members' nodes (`0x0f3ca218…`); not yet with two independent people's nodes |
+| Own-node payments: invoice check, secret check | Verified | Verified with two independent member nodes the hub does not control (`0x51fe2a41…`, 30 Dec) |
+| Guest-to-guest debts in hub tabs (through the organizer) | Verified | Verified: both legs paid live, including organizer to guest (`0x1c3719db…`, `0xeb218627…`) |
 | Proof page | Verified | Verified in a phone browser on the live site |
 | Alerts | Verified (Slack app, Slack and Discord webhooks, retries, direct-to-Slack fallback, watchdog, node log watcher, Railway webhook, token checks, hourly limit across restarts) | Verified on 30 Dec: the hub's test alert and Railway's test deploy-failure event were posted by the deployed bot in Slack; node log lines pass through the watcher after a restart. No real alert has fired (nothing has been stuck) |
-| Rebalancing | Verified with the fake port | Runs every 10 minutes; has not needed to move funds yet |
-| Node move and backups | Verified (move, checksum, S3 signing) | Verified: moved once; restarts on 29 Dec each uploaded an encrypted backup |
-| Mainnet | | Not run; hub-node tabs are custodial and not meant for real money |
+| Rebalancing (both directions) | Verified with the fake port | Verified: moved 500 CKB toward the receiving node on 30 Dec; runs every 10 minutes |
+| Node move and backups | Verified (move, checksum, S3 signing) | Verified: moved once; every restart uploads an encrypted backup; the restore drill passed on the 30 Dec backup |
+| Mainnet | Verified: hub-node tabs refused | Not run. Only own-node tabs would run there |
 
 ## Hackathon requirements
 

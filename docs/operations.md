@@ -84,11 +84,37 @@ Resolve a stuck payment by checking `get_payment` on the payer node, then
 `node --import tsx scripts/resolve-payment.ts <paymentId> succeeded|failed …` (see the README).
 
 ## Rebalancing
-In hub-node tabs guests always pay from the payer node, so its side of the channel drains. Every 10 minutes
-(`EVENLANE_REBALANCE_EVERY_MS`) the hub checks the channel; when the payer side is under 40%
-of capacity, the payee node pays an invoice made by the payer node, moving funds back toward
-half (at most 500 CKB per run). It logs `rebalance` with the balances. `EVENLANE_REBALANCE=0`
-turns it off.
+In hub-node tabs guests pay from the payer node to the payee node, and the organizer pays guests the
+other way (a debt between two guests is settled through the organizer). Every 10 minutes
+(`EVENLANE_REBALANCE_EVERY_MS`) the hub checks the channel; when either side is under 40% of
+capacity, the other node pays an invoice made by the low node, moving funds back toward half (at most
+500 CKB per run, keeping 1 CKB margin). It logs `rebalance` with the direction and balances.
+`EVENLANE_REBALANCE=0` turns it off. First live move: 500 CKB payer to payee on 30 Dec, succeeded.
+
+## Restore drill
+
+Check that a backup can really be restored, without starting a node:
+
+1. Download the newest `fiber/fiber-<time>.tgz.enc` from the `fiber-backups` bucket (Railway dashboard:
+   the bucket, then **Download**).
+2. Run `EVENLANE_BACKUP_KEY=... node scripts/backup-drill.mjs <file>`.
+
+It checks the key decrypts the archive, both nodes' key, config and channel store are present, and the
+key password inside unlocks each node's CKB key. It prints no secret and deletes what it unpacked. Last
+run: the 30 Dec 00:57 UTC backup, restorable. Never start a copy of nodes that are still running.
+
+## Custody switch
+
+Hub-node tabs are custodial: the hub holds both nodes. `EVENLANE_HUB_TABS=0` turns them off (new hub
+tabs and their payments are refused with `HUB_TABS_OFF`; own-node tabs carry on). On mainnet
+(`EVENLANE_NETWORK=mainnet`) they are always off, and the web app offers own-node tabs only.
+
+## Member nodes for the own-node check
+
+`scripts/member-nodes.ts <dir> --claim` creates two member nodes (keys, testnet config) and claims
+faucet CKB for them; start each with fnn, open a channel from Bao's node to Ada's
+(`scripts/open-demo-channel.ts` with `EVENLANE_PAYER_RPC_URL`/`EVENLANE_PAYEE_RPC_URL` pointed at them),
+then run `npm run live:own-nodes`.
 
 ## Separate nodes service
 

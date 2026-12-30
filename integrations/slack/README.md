@@ -2,7 +2,8 @@
 
 A [Bolt for JavaScript](https://docs.slack.dev/tools/bolt-js) app that posts the Evenlane hub's operator
 alerts to a Slack channel: a payment unresolved for 30 minutes, a payment that paid more than was left, a
-late success, and a failed rebalance. It runs as its own Railway service in the Evenlane project, connects
+late success, a failed rebalance (in either direction), a Fiber node `ERROR` line, a failed or crashed Railway
+deploy, and the alert path itself going down. It runs as its own Railway service in the Evenlane project, connects
 to Slack over Socket Mode, and takes alerts from the hub over Railway's private network.
 
 ```mermaid
