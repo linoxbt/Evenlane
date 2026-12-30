@@ -302,6 +302,28 @@ export class Store {
     });
   }
 
+  /**
+   * Claim every key at once, or none: false (and nothing written) if any of them was claimed in the
+   * last `windowMs`. Used for limits such as one faucet claim a day per connection and per address.
+   */
+  claimAll(keys: string[], at: number, windowMs: number): Promise<boolean> {
+    return this.backend.tx(async (x) => {
+      for (const key of keys) {
+        const row = await x.get<{ at: number | string }>("SELECT at FROM alerts_sent WHERE key = ?", key);
+        if (row && at - Number(row.at) < windowMs) return false;
+      }
+      for (const key of keys) await x.run("INSERT INTO alerts_sent (key, at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET at = excluded.at", key, at);
+      return true;
+    });
+  }
+
+  /** Give back a claim made at `at` (it didn't go through), leaving any later claim alone. */
+  async releaseClaim(keys: string[], at: number): Promise<void> {
+    await this.backend.tx(async (x) => {
+      for (const key of keys) await x.run("DELETE FROM alerts_sent WHERE key = ? AND at = ?", key, at);
+    });
+  }
+
   /** Insert events and update the projection in one transaction. */
   async append(tripId: string, events: LedgerEvent[]): Promise<void> {
     await this.backend.tx(async (x) => {

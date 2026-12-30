@@ -66,7 +66,22 @@ export type AppOptions = PaymentOptions & {
   alertTest?: () => Promise<{ configured: boolean; delivered: boolean; via?: string; status?: number; error?: string }>;
   /** Secret path segment for Railway's deploy webhook (POST /api/ops/railway/:token), 32+ characters. Off when unset. */
   railwayWebhookToken?: string;
+  /**
+   * Browser wallets: the node they open a channel to, where they read the chain, and (testnet) a faucet
+   * the hub calls for them, since the faucet doesn't take requests from browsers.
+   */
+  wallet?: {
+    peerAddr: string;
+    peerPubkey: string;
+    ckbRpcUrl: string;
+    minChannelMinor: string;
+    faucet?: (address: string) => Promise<{ ok: boolean; status: number; detail?: string }>;
+    faucetPerHour?: number;
+  };
 };
+
+/** A CKB testnet address (ckt1…, bech32m), the only kind the faucet pays. */
+const TESTNET_ADDRESS = /^ckt1[02-9ac-hj-np-z]{40,200}$/;
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -236,7 +251,42 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
   // Registered as a plugin so helmet and the rate limiter (registered above) wrap every route.
   app.register(async (api) => {
 
-    api.get("/api/health", async () => ({ ok: true, fiberMode: port.mode, network: opts.network ?? "testnet", settlement, hubTabs, assets: assetOptions }));
+    const walletInfo = opts.wallet
+      ? { peerAddr: opts.wallet.peerAddr, peerPubkey: opts.wallet.peerPubkey, ckbRpcUrl: opts.wallet.ckbRpcUrl, minChannelMinor: opts.wallet.minChannelMinor, faucet: !!opts.wallet.faucet }
+      : null;
+    api.get("/api/health", async () => ({ ok: true, fiberMode: port.mode, network: opts.network ?? "testnet", settlement, hubTabs, assets: assetOptions, wallet: walletInfo }));
+
+    /**
+     * Testnet CKB for a browser wallet. One claim a day per connection and per address, and a cap per
+     * hour across the hub, so the faucet isn't drained through Evenlane.
+     */
+    const faucetHour: number[] = [];
+    const FaucetBody = z.object({ address: z.string().trim().regex(TESTNET_ADDRESS, "That isn't a CKB testnet address (ckt1…).") });
+    api.post("/api/wallet/faucet", strict, async (req, reply) => {
+      const faucet = opts.wallet?.faucet;
+      if (!faucet || (opts.network ?? "testnet") !== "testnet") throw new HttpError(404, "NOT_FOUND", "This hub has no faucet.");
+      const { address } = parse(FaucetBody, req.body);
+      const now = Date.now();
+      while (faucetHour.length && faucetHour[0]! < now - 3_600_000) faucetHour.shift();
+      if (faucetHour.length >= (opts.wallet?.faucetPerHour ?? 30)) throw new HttpError(429, "FAUCET_BUSY", "The faucet has been used a lot this hour. Try again later, or use faucet.nervos.org.");
+      // Both limits are claimed together, so a refused claim uses up neither, and one that the faucet
+      // turns down is given back.
+      const keys = [`faucet:ip:${clientKey(req)}`, `faucet:addr:${address}`];
+      if (!(await store.claimAll(keys, now, 86_400_000))) throw new HttpError(429, "FAUCET_LIMIT", "One faucet claim a day for each connection and each address. Try faucet.nervos.org.");
+      faucetHour.push(now);
+      let r: { ok: boolean; status: number };
+      try {
+        r = await faucet(address);
+      } catch {
+        r = { ok: false, status: 0 };
+      }
+      if (!r.ok) {
+        await store.releaseClaim(keys, now);
+        throw new HttpError(502, "FAUCET_FAILED", `The testnet faucet didn't take the claim${r.status ? ` (HTTP ${r.status})` : ""}. Try again, or use faucet.nervos.org.`);
+      }
+      reply.code(202);
+      return { claimed: true };
+    });
 
     // Public figures for the landing page. Cached briefly: every visitor polls it.
     let statsCache: { at: number; body: Promise<Awaited<ReturnType<Store["stats"]>>> } | null = null;

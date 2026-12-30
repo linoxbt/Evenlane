@@ -16,6 +16,7 @@ const WhyFiber = lazy(() => import("./pages/WhyFiber.tsx"));
 const Security = lazy(() => import("./pages/Security.tsx"));
 const Network = lazy(() => import("./pages/Network.tsx"));
 const Faq = lazy(() => import("./pages/Faq.tsx"));
+const WalletPage = lazy(() => import("./pages/Wallet.tsx"));
 
 /** Marketing pages use the wide layout; app pages stay phone-width. */
 const WIDE = new Set(["/", "/how-it-works", "/fiber", "/security", "/network", "/faq"]);
@@ -113,6 +114,7 @@ export function App() {
           <Link to="/app" className="menu-link strong" tabIndex={menu ? 0 : -1}><Icon name="split" /> Your tabs</Link>
           <Link to="/new" className="menu-link" tabIndex={menu ? 0 : -1}><Icon name="plus" /> Start a tab</Link>
           <Link to="/join" className="menu-link" tabIndex={menu ? 0 : -1}><Icon name="users" /> Join with a code</Link>
+          <Link to="/wallet" className="menu-link" tabIndex={menu ? 0 : -1}><Icon name="bolt" /> Your wallet</Link>
         </div>
         <div className="menu-group">
           <p className="eyebrow">Learn</p>
@@ -139,6 +141,7 @@ export function App() {
             <Route path="/network" element={<Network />} />
             <Route path="/faq" element={<Faq />} />
             <Route path="/proof/:hash" element={<Proof />} />
+            <Route path="/wallet" element={<WalletPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>

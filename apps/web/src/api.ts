@@ -67,6 +67,9 @@ type Joined = { trip: Trip; member: PublicMember; token: string };
 export type NetworkStats = { tabs: number; people: number; receipts: number; payments: number; settledMinor: string; recent: { paymentHash: string | null; amountMinor: string; feeMinor: string | null; at: string; proofBy?: "payer" | "payee" | null; unit?: string }[] };
 export type PaymentProof = { paymentHash: string; preimage: string | null; payeePubkey: string | null; amountMinor: string; feeMinor: string | null; settledAt: string | null; network: string; custody: "hub" | "member"; proofBy?: "payer" | "payee" | null; asset?: Asset | null };
 export type JoinPreview = { tripId: string; tripName: string; settlement?: Settlement; asset?: Asset; members: string[] };
+/** Where a browser wallet connects and reads the chain, from the hub's /api/health. */
+export type WalletInfo = { peerAddr: string; peerPubkey: string; ckbRpcUrl: string; minChannelMinor: string; faucet: boolean };
+
 /** CKB, or a token the hub offers, by name. */
 export type AssetChoice = { kind: "ckb" } | { kind: "udt"; name: string };
 
@@ -74,7 +77,9 @@ export type AssetChoice = { kind: "ckb" } | { kind: "udt"; name: string };
 const lastView = new Map<string, { etag: string; view: TripView }>();
 
 export const api = {
-  health: () => call<{ ok: boolean; fiberMode: "live"; network: string; settlement?: "organizer" | "any"; hubTabs?: boolean; assets?: AssetOption[] }>("GET", "/health").then((r) => r.data),
+  health: () => call<{ ok: boolean; fiberMode: "live"; network: string; settlement?: "organizer" | "any"; hubTabs?: boolean; assets?: AssetOption[]; wallet?: WalletInfo | null }>("GET", "/health").then((r) => r.data),
+  /** Testnet CKB for a browser wallet's address, claimed by the hub (the faucet takes no browser calls). */
+  faucet: (address: string) => call<{ claimed: boolean }>("POST", "/wallet/faucet", { address }).then((r) => r.data),
   stats: () => call<NetworkStats>("GET", "/stats").then((r) => r.data),
   proof: (hash: string) => call<PaymentProof>("GET", `/proof/${encodeURIComponent(hash)}`).then((r) => r.data),
   async createTrip(name: string, displayName: string, settlement: Settlement = "hub", fiberPubkey?: string, asset: AssetChoice = { kind: "ckb" }) {

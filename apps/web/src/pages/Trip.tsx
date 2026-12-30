@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Obligation, Payment, PublicMember, TripView } from "@evenlane/shared";
 import { parseDisplayAmount } from "@evenlane/ledger";
 import { api, ApiError, forget, getToken } from "../api.ts";
+import { wallet } from "../wallet/wallet.ts";
+import { useWallet, useWalletInfo } from "../wallet/useWallet.ts";
 import { Amount, Avatar, CopyButton, ErrorLine, Icon, Notice, Sheet, amountWithUnit, decimalsOf, errMsg, friendlyError, fullAmount, plainAmount, short, smallestStep, unitOf, tintOf, usePageTitle, type Health } from "../ui.tsx";
 
 // Kept here (not imported from @evenlane/shared) so this page does not bundle the server's validators.
@@ -800,12 +802,24 @@ function PayPanel({ tripId, view, obligation, creditor, next, nextName, onNext, 
 
 // ---------------- your own Fiber node ----------------
 
+/** Starts the browser wallet in this tab if this browser has one (for own-node tabs). */
+function useTabWallet(enabled: boolean) {
+  const info = useWalletInfo();
+  const w = useWallet();
+  useEffect(() => {
+    if (enabled && info && w.status === "stopped") void wallet.start(info);
+  }, [enabled, info, w.status]);
+  return { info, w, ready: w.status === "running" && !!w.pubkey };
+}
+
 function NodeCard({ view, tripId, onChange, own }: { view: TripView; tripId: string; onChange: () => void; own: boolean }) {
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mine = view.me.fiberPubkey;
+  const { info: walletInfo, w, ready: walletReady } = useTabWallet(own);
+  const isWallet = !!mine && !!w.pubkey && mine === w.pubkey.replace(/^0x/i, "").toLowerCase();
 
   async function save(value: string | null) {
     setBusy(true);
@@ -839,6 +853,7 @@ function NodeCard({ view, tripId, onChange, own }: { view: TripView; tripId: str
             You're paid straight to your own node: you post an invoice from it, the other person pays it from theirs, and Evenlane only checks the
             payment secret. Evenlane never holds this money.
           </p>
+          {isWallet && <p className="small"><Icon name="bolt" size={14} /> This is your <Link to="/wallet">browser wallet</Link>.</p>}
           <div className="hash-line flush">
             <code className="mono" title={mine}>{short(mine, 10, 8)}</code>
             <CopyButton text={mine} />
@@ -853,7 +868,16 @@ function NodeCard({ view, tripId, onChange, own }: { view: TripView; tripId: str
             In this tab everyone is paid on their own Fiber node. Connect yours so the people who owe you can pay you. Paying others works from any
             node you run.
           </p>
-          <button className="btn primary small" onClick={() => setOpen(true)}>Connect my node</button>
+          <div className="row-actions">
+            {walletInfo && (walletReady ? (
+              <button className="btn primary small" disabled={busy} onClick={() => save(w.pubkey!)}>Use my browser wallet</button>
+            ) : w.status === "none" ? (
+              <Link to="/wallet" className="btn primary small">Make a browser wallet</Link>
+            ) : (
+              <button className="btn primary small" disabled>Starting your wallet…</button>
+            ))}
+            <button className={`btn ${walletInfo ? "ghost" : "primary"} small`} onClick={() => setOpen(true)}>Connect my own node</button>
+          </div>
         </>
       ) : (
         <NodeForm busy={busy} value={key} onValue={setKey} onSave={() => save(key)} onCancel={() => setOpen(false)} />
@@ -904,6 +928,14 @@ function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { 
   const payment = [...view.payments].reverse().find((p) => p.obligationId === ob.id && p.mode === "direct" && (p.status === "pending" || p.status === "succeeded"));
   const creditor = nameOf(ob.toMemberId);
   const debtor = nameOf(ob.fromMemberId);
+  // The browser wallet can do the node steps here, in CKB tabs (its channel is in CKB).
+  const { w, ready: walletReady } = useTabWallet(true);
+  const [walletStep, setWalletStep] = useState<string | null>(null);
+  const ckbTab = !asset || asset.kind === "ckb";
+  const walletKey = w.pubkey?.replace(/^0x/i, "").toLowerCase();
+  const myKey = view.me.fiberPubkey;
+  const walletIsMyNode = walletReady && !!myKey && myKey === walletKey;
+  const walletCanPay = walletReady && !!wallet.hubChannel();
 
   async function run(fn: () => Promise<unknown>) {
     setBusy(true);
@@ -949,6 +981,30 @@ function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { 
         ) : !payment ? (
           meCreditor ? (
             <form className="direct-step" onSubmit={(e: FormEvent) => { e.preventDefault(); run(() => api.postInvoice(tripId, ob.id, invoice.trim())); }}>
+              {walletIsMyNode && ckbTab && (
+                <div className="wallet-pay">
+                  <b>Your browser wallet is your node here.</b>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={busy || !!partError}
+                    onClick={() => run(async () => {
+                      setWalletStep("Making the invoice in your wallet…");
+                      try {
+                        const inv = await wallet.invoice(askFor, `Evenlane: ${debtor}'s share`);
+                        setWalletStep("Sending it to the tab…");
+                        await api.postInvoice(tripId, ob.id, inv);
+                      } finally {
+                        setWalletStep(null);
+                      }
+                    })}
+                  >
+                    {walletStep ?? `Ask ${debtor} for ${plainAmount(askFor, asset)} ${unit} with my wallet`}
+                  </button>
+                  <span className="muted small">Or make one on another node, below.</span>
+                </div>
+              )}
+              {walletIsMyNode && !ckbTab && <p className="muted small">Your browser wallet holds CKB only, so it can't take {unit} here. Use a node with a {unit} channel.</p>}
               <h3>1. Create an invoice on your node</h3>
               <label>
                 <span>Ask for ({unit})<span className="hint">all {plainAmount(owed, asset)} by default, or part of it</span></span>
@@ -975,6 +1031,38 @@ function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { 
             <h3>{meDebtor ? "1. Pay this invoice from your node" : `Invoice sent to ${debtor}`}</h3>
             <div className="code-block"><code className="mono">{payment.invoiceAddress}</code><CopyButton text={payment.invoiceAddress ?? ""} label="Copy invoice" /></div>
             {payment.expiresAt && <p className="muted small">Payable until {new Date(payment.expiresAt).toLocaleString()}.</p>}
+            {meDebtor && ckbTab && w.status !== "none" && (
+              <div className="wallet-pay">
+                <b>Pay from your browser wallet</b>
+                {walletCanPay ? (
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={busy}
+                    onClick={() => run(async () => {
+                      setWalletStep("Paying over your channel…");
+                      try {
+                        const r = await wallet.pay(payment.invoiceAddress ?? "", (st) => setWalletStep(`Paying… (${st})`));
+                        setWalletStep("Handing in the payment secret…");
+                        await api.submitProof(tripId, payment.id, r.preimage);
+                      } finally {
+                        setWalletStep(null);
+                      }
+                    })}
+                  >
+                    {walletStep ?? `Pay ${creditor} ${plainAmount(payment.amountMinor, asset)} ${unit} from my wallet`}
+                  </button>
+                ) : (
+                  <span className="muted small">
+                    {walletReady ? <>Your wallet has no ready channel yet. <Link to="/wallet">Open one</Link>, then come back.</> : "Starting your wallet…"}
+                  </span>
+                )}
+                <span className="muted small">It pays, then hands in the secret for you. Or pay from another node, below.</span>
+              </div>
+            )}
+            {meDebtor && w.status === "none" && ckbTab && (
+              <p className="muted small">No Fiber node? <Link to="/wallet">Make a browser wallet</Link> and pay from it.</p>
+            )}
             {meDebtor && (
               <div className="code-block"><code className="mono">{rpcCall("send_payment", { invoice: payment.invoiceAddress })}</code><CopyButton text={rpcCall("send_payment", { invoice: payment.invoiceAddress })} /></div>
             )}

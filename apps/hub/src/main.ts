@@ -101,6 +101,39 @@ if (tokens.length) console.log(`[config] tokens offered: ${tokens.map((t) => t.n
 const hubTabs = network !== "mainnet" && env.EVENLANE_HUB_TABS !== "0";
 if (network === "mainnet" && env.EVENLANE_HUB_TABS === "1") console.error("[config] EVENLANE_HUB_TABS=1 is ignored on mainnet: hub-node tabs are custodial and stay off");
 
+// Browser wallets: where they connect (node b over wss), where they read the chain, and a faucet on testnet.
+function walletFromEnv() {
+  const peerAddr = env.EVENLANE_WALLET_PEER_ADDR?.trim();
+  const peerPubkey = env.EVENLANE_WALLET_PEER_PUBKEY?.trim();
+  if (!peerAddr && !peerPubkey) return undefined;
+  if (!peerAddr || !/^\/dns4\/[a-z0-9.-]+\/tcp\/\d+\/wss\/p2p\/\w+$/i.test(peerAddr) || !peerPubkey || !/^0[23][0-9a-f]{64}$/i.test(peerPubkey)) {
+    console.error("[config] EVENLANE_WALLET_PEER_ADDR must be /dns4/<host>/tcp/<port>/wss/p2p/<peer id> and EVENLANE_WALLET_PEER_PUBKEY a node public key; browser wallets are off");
+    return undefined;
+  }
+  const min = env.EVENLANE_WALLET_CHANNEL_MIN_MINOR?.trim() || "20000000000";
+  const faucetOn = network === "testnet" && env.EVENLANE_WALLET_FAUCET !== "0";
+  return {
+    peerAddr,
+    peerPubkey: peerPubkey.toLowerCase(),
+    ckbRpcUrl: env.EVENLANE_WALLET_CKB_RPC?.trim() || "https://testnet.ckbapp.dev/",
+    minChannelMinor: /^[0-9]+$/.test(min) ? min : "20000000000",
+    faucetPerHour: countFromEnv("EVENLANE_WALLET_FAUCET_PER_HOUR", 30),
+    faucet: faucetOn
+      ? async (address: string) => {
+          const r = await fetch("https://faucet-api.nervos.org/claim_events", {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body: JSON.stringify({ claim_event: { address_hash: address, amount: "10000" } }),
+            signal: AbortSignal.timeout(20_000),
+          });
+          return { ok: r.ok, status: r.status };
+        }
+      : undefined,
+  };
+}
+const wallet = walletFromEnv();
+if (wallet) console.log(`[config] browser wallets connect to ${wallet.peerAddr}${wallet.faucet ? " (faucet on)" : ""}`);
+
 // Alerts are bound once the app (and its logger) exists.
 let alertImpl: Alerter | null = null;
 const opsToken = env.EVENLANE_OPS_TOKEN?.trim() || undefined;
@@ -123,6 +156,7 @@ const app = buildApp({
   // Hub-node tabs are custodial (the hub holds both nodes), so they never run on mainnet.
   hubTabs,
   tokens,
+  wallet,
   // Defaults keep a public demo from being drained: 500 CKB a day in all, 60 CKB a day per tab,
   // 20 payments an hour per client.
   dailyBudgetMinor: minorFromEnv("EVENLANE_DAILY_BUDGET_MINOR", 50_000_000_000n),
