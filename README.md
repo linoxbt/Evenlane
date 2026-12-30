@@ -13,7 +13,7 @@
   <a href="https://github.com/linoxbt/evenlane/actions/workflows/ci.yml"><img src="https://github.com/linoxbt/evenlane/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="https://img.shields.io/badge/CKB-testnet-3cc68a" alt="CKB testnet" />
   <img src="https://img.shields.io/badge/Fiber-fnn%200.10.1-b8ec7c" alt="Fiber fnn 0.10.1" />
-  <img src="https://img.shields.io/badge/tests-88%20passing-173d1f" alt="88 tests passing" />
+  <img src="https://img.shields.io/badge/tests-102%20passing-173d1f" alt="102 tests passing" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-c9d1e0" alt="MIT license" /></a>
 </p>
 
@@ -79,7 +79,7 @@ chain and settles as fast as two nodes can talk.
 | **Partial payments** | A share can be paid in parts. The rest stays open, and the app shows "0.4 paid, 0.6 left". |
 | **Public proof** | Every payment has a page at `/proof/<hash>` that checks, in your browser, that SHA-256 of the payment secret equals the payment hash. Only the paid node can produce that secret. |
 | **Never pays twice** | An unclear outcome (a timeout, a dropped connection) leaves the payment pending and is checked again on the node that sent it. It is marked failed only when that node confirms nothing was sent. |
-| **Operator alerts** | A stuck payment, an overpayment, a late success or a failed rebalance is logged and sent to Slack or Discord. |
+| **Operator alerts in Slack** | A stuck payment, an overpayment, a late success or a failed rebalance is posted to a Slack channel by the Evenlane alerts bot (a Slack incoming webhook or Discord works too). |
 | **Spending limits** | The hosted demo caps each payment, each tab per day and the whole hub per day, and tells people how much they can pay now. |
 | **No account** | Join with a link or a code. Your device keeps a private token for the tab; the hub stores only its SHA-256. |
 
@@ -126,9 +126,13 @@ npm install
 npm test
 ```
 
-88 tests across the money rules, the Fiber adapter, the payment engine, the HTTP API, own-node
+89 tests across the money rules, the Fiber adapter, the payment engine, the HTTP API, own-node
 settlement, partial payments, alerts and the node move. They need no Fiber node: a fake port in
-`packages/fiber-port/test/` stands in for one.
+`packages/fiber-port/test/` stands in for one. The Slack alerts app has 13 more:
+
+```bash
+npm test --prefix integrations/slack
+```
 
 ### Run the live checks against the hosted app
 
@@ -172,7 +176,8 @@ flowchart LR
   OWN["Members' own<br/>fnn nodes"]
   CKB[("CKB testnet<br/>channel funding tx")]
   S3[("Bucket<br/>encrypted node backups")]
-  SL["Slack / Discord<br/>operator alerts"]
+  BOT["evenlane-slack (Railway)<br/>Bolt app · alert receiver"]
+  SL["Slack<br/>#alerts channel"]
 
   A --> WEB
   G --> WEB
@@ -185,7 +190,8 @@ flowchart LR
   HUB -- "parse_invoice · check secret" --> OWN
   OWN == "Fiber" ==> OWN
   NODES -- "boot backup" --> S3
-  HUB -- webhook --> SL
+  HUB -- "POST /alerts · bearer token<br/>(private network)" --> BOT
+  BOT -- "chat.postMessage<br/>(Socket Mode)" --> SL
 ```
 
 | Component | Holds | Responsibility | Must never |
@@ -195,6 +201,7 @@ flowchart LR
 | Fiber port (`packages/fiber-port`) | the two nodes' RPC addresses | the only code that talks to fnn: invoices, payments, status, channel reads, rebalancing | expose node URLs or node error text to a browser |
 | Fiber nodes (`fiber-nodes` service) | node keys and channel state | pay and receive for hub-node tabs | start from old channel state, or run the same keys twice |
 | Web app (`apps/web`) | a private token per tab, on the device | the tab, receipts, pay sheet, proof page | hold node access or keys |
+| Slack alerts app (`integrations/slack`) | the bot's Slack tokens, the shared alert token | take alerts from the hub over the private network and post them to the channel | accept an alert without the shared token, or reach the nodes or the ledger |
 | Members' own nodes | their own keys and funds | issue invoices and pay them, in own-node tabs | (outside Evenlane's control) |
 
 ### Two ways to settle a tab
@@ -263,7 +270,9 @@ These are stated, not hidden.
 
 | Check | Runs | Result |
 | --- | --- | --- |
-| Unit and integration tests (`npm test`) | every push, in CI | 88 / 88 pass |
+| Unit and integration tests (`npm test`) | every push, in CI | 89 / 89 pass |
+| Slack alerts app tests (`npm test --prefix integrations/slack`) | every push, in CI | 13 / 13 pass |
+| Alert delivery to Slack (`POST /api/ops/alert-test`) | 30 Dec | delivered: the bot posted the test alert in the channel |
 | Payments settled on testnet | 22 | 22 succeeded, 0 fees, 19 with a secret that checks |
 | Live API check (`npm run live:api`) | see [live checks](docs/live-checks.md) | two-part payment, both proofs check |
 | Live phone check (`npm run live:phone`) | see [live checks](docs/live-checks.md) | part payment from the pay sheet, proof verified in the browser, no page errors |
@@ -361,6 +370,10 @@ All settings are environment variables; [.env.example](.env.example) lists every
 | `EVENLANE_OPS_TOKEN` | bearer token (32+ characters) for the `/api/ops` routes |
 | `EVENLANE_ROLE` | `nodes`: run only the two fnn nodes (the separate nodes service) |
 | `DATABASE_PATH`, `WEB_DIST`, `CORS_ORIGINS` | database file, built web app, allowed browser origins |
+
+The Slack alerts app (`evenlane-slack` service) takes `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `ALERT_TOKEN`
+(the same value as the hub's `EVENLANE_ALERT_WEBHOOK_TOKEN`) and `ALERT_CHANNEL`; see
+[integrations/slack](integrations/slack#configuration).
 | `TRUST_PROXY`, `CLIENT_IP_HEADER` | how the client address is read behind a proxy (Railway: `1`, `x-real-ip`) |
 | `BACKUP_S3_*`, `EVENLANE_BACKUP_KEY` | where encrypted node backups go, and their key |
 
@@ -405,9 +418,9 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 
 ### Quality
 
-- **Tests:** `npm test` runs 88 cases with Node's test runner, including the audit and review findings
-  as named regression tests.
-- **CI:** type checks, tests and the production build on every push
+- **Tests:** `npm test` runs 89 cases with Node's test runner, including the audit and review findings
+  as named regression tests; the Slack app adds 13.
+- **CI:** type checks, both test suites and the production build on every push
   ([workflow](.github/workflows/ci.yml)).
 - **Live checks:** `npm run live:api` and `npm run live:phone` exercise the hosted app with real testnet
   payments and log every run.
@@ -422,7 +435,7 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 | Never paying twice on an unclear outcome | Verified (audit #1 to #4, review H1) | Not provoked live; no payment has been unclear |
 | Own-node payments: invoice check, secret check | Verified | Verified with the hub's two nodes standing in for members' nodes (`0x0f3ca218…`); not yet with two independent people's nodes |
 | Proof page | Verified | Verified in a phone browser on the live site |
-| Alerts | Verified (Slack, Discord, generic payloads; once an hour) | No alert has fired live (nothing has been stuck); delivery to Slack needs a webhook URL set |
+| Alerts | Verified (Slack app over the private network, Slack and Discord webhooks; token checks; once an hour) | Delivery verified: the live hub's test alert was posted by the bot in Slack. No real alert has fired (nothing has been stuck) |
 | Rebalancing | Verified with the fake port | Runs every 10 minutes; has not needed to move funds yet |
 | Node move and backups | Verified (move, checksum, S3 signing) | Verified: moved once; restarts on 29 Dec each uploaded an encrypted backup |
 | Mainnet | | Not run; hub-node tabs are custodial and not meant for real money |

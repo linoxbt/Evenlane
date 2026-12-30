@@ -57,7 +57,7 @@ Groups who settle up with each other again and again: flatmates, friends on a tr
 
 There is no simulated payment mode in the product: the hub only starts with two Fiber node RPC addresses. The automated tests use an in-memory fake of the same interface, kept under `packages/fiber-port/test/`.
 
-**Tests:** `npm test` runs 88 tests (CI runs them on every push) with no network access: the money rules and offsets, the live Fiber adapter against a stubbed node (invoice fields, timeouts, rejected payments, error text never leaking node URLs), HTTP flows, replay, concurrent and retried payments, the sweeper, rate limits and security headers.
+**Tests:** `npm test` runs 89 tests, and the Slack alerts app 13 more (CI runs both on every push) with no network access: the money rules and offsets, the live Fiber adapter against a stubbed node (invoice fields, timeouts, rejected payments, error text never leaking node URLs), HTTP flows, replay, concurrent and retried payments, the sweeper, rate limits and security headers.
 
 **Hardening:** security headers and a strict Content Security Policy, per-IP rate limits (tighter on create, join and pay; counted per client address as reported by the proxy, e.g. Railway's `X-Real-IP`, so forged headers are ignored), input caps (u128 amounts, 50 members, 500 receipts per tab), unprivileged container user, clean shutdown on `SIGTERM`.
 
