@@ -177,7 +177,10 @@ try {
     for (const p of [ada, bao]) {
       await p.page.goto(`${SITE}/wallet`);
       await p.page.getByRole("button", { name: "Close channel" }).click({ timeout: 120_000 });
-      await p.page.getByText(/Closing|closing/).first().waitFor({ timeout: 60_000 }).catch(() => {});
+      const closing = p.page.getByText(/closing/i).first();
+      const error = p.page.locator("p.error");
+      await Promise.race([closing.waitFor({ timeout: 90_000 }), error.waitFor({ timeout: 90_000 })]);
+      if (await error.isVisible()) fail(`${p.name}'s channel close: ${await error.innerText()}`);
       log(p.name, "channel closing; its CKB returns on chain");
     }
   }

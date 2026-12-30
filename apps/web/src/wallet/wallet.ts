@@ -235,13 +235,7 @@ class Wallet {
   async openChannel(fundingMinor: bigint) {
     if (!this.info) throw new Error("Start the wallet first.");
     if (fundingMinor < BigInt(this.info.minChannelMinor)) throw new Error(`The hub's node takes channels of at least ${Number(BigInt(this.info.minChannelMinor) / 100_000_000n)} CKB.`);
-    await this.connect();
-    // The node needs a moment after connecting before it will negotiate a channel.
-    for (let i = 0; i < 10; i++) {
-      const peers = (await this.cmd("list_peers"))?.peers ?? [];
-      if (peers.some((p: any) => String(p.pubkey).toLowerCase() === this.info!.peerPubkey)) break;
-      await sleep(1000);
-    }
+    await this.waitForPeer();
     // The hub's node funds its side of each wallet channel from its own CKB, one channel at a time:
     // while it is funding another wallet's channel it can drop a new proposal without a word. So
     // each proposal is followed until the hub's node takes it (the channel leaves negotiation), and
@@ -266,8 +260,22 @@ class Wallet {
     throw new Error("Evenlane's node didn't take the channel just now; it may be opening another wallet's. Try again in a minute.");
   }
 
+  /** Connects to the hub's node and waits (up to 20 s) until it is a peer: channels need it. */
+  private async waitForPeer() {
+    for (let i = 0; i < 20; i++) {
+      const peers = (await this.cmd("list_peers"))?.peers ?? [];
+      if (peers.some((p: any) => String(p.pubkey).toLowerCase() === this.info!.peerPubkey)) return;
+      if (i % 5 === 0) await this.connect();
+      await sleep(1000);
+    }
+    throw new Error("Couldn't reach Evenlane's node. Check your connection and try again.");
+  }
+
   /** Close the channel cooperatively; its CKB returns to the wallet's address on chain. */
   async closeChannel(channelId: string) {
+    if (!this.info) throw new Error("Start the wallet first.");
+    // A cooperative close is signed by both nodes, so the hub's node has to be connected.
+    await this.waitForPeer();
     const ni = await this.cmd("node_info");
     await this.cmd("shutdown_channel", { channel_id: channelId, close_script: ni.default_funding_lock_script, fee_rate: "0x3FC" });
     await this.refresh();
