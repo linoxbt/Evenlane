@@ -20,6 +20,7 @@
 <p align="center">
   <a href="https://evenlane.netlify.app">Live app</a> ·
   <a href="docs/testnet-evidence.md">Testnet evidence</a> ·
+  <a href="docs/test-results.md">Test results</a> ·
   <a href="docs/live-checks.md">Live checks</a> ·
   <a href="docs/evenlane-demo.mp4">Demo video</a> ·
   <a href="docs/operations.md">Operations</a>
@@ -116,23 +117,28 @@ Open <https://evenlane.netlify.app>, start a tab, and send the link to a second 
 browser window). Add a receipt on one, then tap **Settle up** on the other. The payment is real: it
 crosses a Fiber channel on CKB testnet, and the proof link checks its secret in your browser.
 
-### Run the tests
+### Verify everything
 
 ```bash
-npm install
+pnpm install
 ```
 
 ```bash
-npm test
+pnpm install --dir integrations/slack --ignore-workspace
 ```
-
-99 tests across the money rules, the Fiber adapter, the payment engine, the HTTP API, own-node
-settlement, partial payments, alerts, the node log watcher and the node move. They need no Fiber node: a fake port in
-`packages/fiber-port/test/` stands in for one. The Slack alerts app has 13 more:
 
 ```bash
-npm test --prefix integrations/slack
+pnpm verify
 ```
+
+`pnpm verify` runs every check in about 8 seconds: the type check, all 112 tests, the web build, the
+Slack app's lint and a dependency audit. It records each test by file and name in
+[docs/test-results.md](docs/test-results.md) (and as JSON in `docs/test-results.json`), and exits 1 if
+anything fails. With npm, use `npm ci`, `npm ci --prefix integrations/slack` and `npm run verify`.
+
+The 99 app tests cover the money rules, the Fiber adapter, the payment engine, the HTTP API, own-node
+settlement, partial payments, alerts, the node log watcher and the node move; the Slack alerts app has
+13 more. They need no Fiber node: a fake port in `packages/fiber-port/test/` stands in for one.
 
 ### Run the live checks against the hosted app
 
@@ -270,8 +276,9 @@ These are stated, not hidden.
 
 | Check | Runs | Result |
 | --- | --- | --- |
-| Unit and integration tests (`npm test`) | every push, in CI | 99 / 99 pass |
-| Slack alerts app tests (`npm test --prefix integrations/slack`) | every push, in CI | 13 / 13 pass |
+| `pnpm verify`: type check, tests, build, lint, audit | every push, in CI (npm and pnpm installs) | 7 / 7 steps pass; [every test recorded](docs/test-results.md) |
+| Unit and integration tests | every push, in CI | 99 / 99 pass |
+| Slack alerts app tests | every push, in CI | 13 / 13 pass |
 | Alert delivery to Slack (`POST /api/ops/alert-test`) | 30 Dec | delivered: the bot posted the test alert in the channel |
 | Payments settled on testnet | 22 | 22 succeeded, 0 fees, 19 with a secret that checks |
 | Live API check (`npm run live:api`) | see [live checks](docs/live-checks.md) | two-part payment, both proofs check |
@@ -419,7 +426,7 @@ apps/hub/              Fastify API, SQLite event store, payment engine and sweep
 packages/ledger/       money rules (pure, no I/O)
 packages/fiber-port/   the Fiber boundary: fnn JSON-RPC adapter (test fake under test/)
 packages/shared/       types and zod request schemas
-scripts/               node keys and start, channel open, demo payment, evidence, resolve a payment,
+scripts/               verify (every check, recorded), node keys and start, channel open, demo payment, evidence, resolve a payment,
                        container entrypoint, node move, encrypted backups
 scripts/live/          live checks against the hosted app (API and phone browser)
 integrations/slack/    Evenlane alerts: Bolt for JavaScript Slack app that posts operator alerts
@@ -428,10 +435,12 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 
 ### Quality
 
-- **Tests:** `npm test` runs 99 cases with Node's test runner, including the audit and review findings
-  as named regression tests; the Slack app adds 13.
-- **CI:** type checks, both test suites and the production build on every push
-  ([workflow](.github/workflows/ci.yml)).
+- **Tests:** 99 cases with Node's test runner, including the audit and review findings as named
+  regression tests; the Slack app adds 13. `npm test` runs the app's alone.
+- **`pnpm verify`:** every check in one command, with each test recorded in
+  [docs/test-results.md](docs/test-results.md).
+- **CI:** `pnpm verify` on a fresh pnpm install and `npm run verify` on the npm install the deploys use,
+  on every push ([workflow](.github/workflows/ci.yml)).
 - **Live checks:** `npm run live:api` and `npm run live:phone` exercise the hosted app with real testnet
   payments and log every run.
 - **Code:** strict TypeScript, a pure ledger, one module per page, one boundary to Fiber.
@@ -466,6 +475,7 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 | Document | Contents |
 | --- | --- |
 | [docs/testnet-evidence.md](docs/testnet-evidence.md) | Nodes, channel, funding transaction and every payment, generated from the hub and CKB testnet |
+| [docs/test-results.md](docs/test-results.md) | Every test and check from the last `pnpm verify`, written by the script |
 | [docs/live-checks.md](docs/live-checks.md) | Every run of the live checks, written by the scripts |
 | [docs/operations.md](docs/operations.md) | Running the nodes, backups, recovery, alerts, stuck payments |
 | [integrations/slack](integrations/slack) | The Slack app that posts operator alerts |

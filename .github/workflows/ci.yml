@@ -3,7 +3,8 @@ on:
   push:
   pull_request:
 jobs:
-  test:
+  # The same install the deploys use (npm ci), then every check.
+  verify-npm:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -12,9 +13,19 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
       - run: npm ci --prefix integrations/slack
-      - run: npm run lint --prefix integrations/slack
-      - run: npm test --prefix integrations/slack
+      - run: npm run verify -- --no-write
+  # A fresh pnpm install, then `pnpm verify`, as the README tells people to run it.
+  verify-pnpm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm install --dir integrations/slack --ignore-workspace --no-frozen-lockfile
+      - run: pnpm verify --no-write

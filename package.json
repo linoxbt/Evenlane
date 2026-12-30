@@ -11,6 +11,7 @@
   },
   "scripts": {
     "test": "node --import tsx --test --test-reporter=spec packages/*/test/*.test.ts apps/hub/test/*.test.ts",
+    "verify": "node scripts/verify.mjs",
     "dev:hub": "tsx watch apps/hub/src/main.ts",
     "dev:web": "npm run dev -w @evenlane/web",
     "build": "npm run build -w @evenlane/web",
@@ -22,6 +23,9 @@
   },
   "devDependencies": {
     "@ckb-ccc/core": "^1.25.0",
+    "@evenlane/fiber-port": "*",
+    "@evenlane/ledger": "*",
+    "@evenlane/shared": "*",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"
   },

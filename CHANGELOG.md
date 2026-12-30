@@ -4,6 +4,11 @@ Dates are UTC. Evenlane runs on CKB testnet only.
 
 ## 1.4.0 (30 December 2026)
 
+- **`pnpm verify`.** One command runs the type check, all 112 tests, the web build, the Slack app's lint
+  and a dependency audit, and records every test by file and name in `docs/test-results.md` and
+  `docs/test-results.json`. The repo installs with pnpm as well as npm (`pnpm-workspace.yaml`); CI runs
+  `pnpm verify` on a fresh pnpm install and `npm run verify` on the npm install the deploys use.
+
 - **Alerts get through.** Delivery is retried for about 45 minutes, falls back to posting straight to
   Slack with the bot token when the Slack app is down, and a watchdog checks the Slack app every 5 minutes.
   The hourly limit is stored in the database, so a restart does not repeat alerts.
