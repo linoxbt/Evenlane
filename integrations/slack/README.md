@@ -28,10 +28,30 @@ On the hub, set `EVENLANE_ALERT_WEBHOOK_URL=http://<this service>.railway.intern
 
 ## Endpoints
 
-| Route          | What                                                                                    |
-| -------------- | --------------------------------------------------------------------------------------- |
-| `POST /alerts` | `{"text": "..."}` with `Authorization: Bearer <ALERT_TOKEN>`; posted to `ALERT_CHANNEL` |
-| `GET /health`  | 200 once the app is connected to Slack                                                  |
+| Route          | What                                                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /alerts` | `{"text": "..."}` with `Authorization: Bearer <ALERT_TOKEN>`; posted to `ALERT_CHANNEL`. Refused when `ALERT_TOKEN` is shorter than 32 characters |
+| `GET /health`  | 200 while the Slack connection is up, or reconnecting for less than 2 minutes; 503 otherwise. The hub's watchdog reads it                         |
+
+## In Slack
+
+The app has no slash commands, shortcuts or message handlers, and asks only for `chat:write` and
+`chat:write.public`. Its **Home** tab shows the alert channel, whether the app is connected, how many
+alerts it has posted (and how many Slack refused), and the last one.
+
+## Deploying
+
+There are two Slack apps: the development app (`.slack/apps.dev.json`), which `slack run` uses, and the
+deployed app (`.slack/apps.json`), which the Railway service runs. To create or update the deployed app:
+
+```bash
+SLACK_TOKENS_OUT=/path/to/private/file slack deploy --team <team ID> --app deployed
+```
+
+The CLI installs the app and then runs `.slack/deploy-railway-vars.sh`, which writes the app's bot and
+app-level tokens to that file (mode 600). Set them on the `evenlane-slack` service as `SLACK_BOT_TOKEN`
+and `SLACK_APP_TOKEN`, then delete the file. Railway rebuilds the service from GitHub when
+`integrations/slack/` changes on `main`.
 
 ## Development
 
@@ -41,6 +61,10 @@ npm install
 
 ```bash
 npm test
+```
+
+```bash
+npm run lint
 ```
 
 ```bash

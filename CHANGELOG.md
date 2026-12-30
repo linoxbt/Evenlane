@@ -2,6 +2,21 @@
 
 Dates are UTC. Evenlane runs on CKB testnet only.
 
+## 1.4.0 (30 December 2026)
+
+- **Alerts get through.** Delivery is retried for about 45 minutes, falls back to posting straight to
+  Slack with the bot token when the Slack app is down, and a watchdog checks the Slack app every 5 minutes.
+  The hourly limit is stored in the database, so a restart does not repeat alerts.
+- **More alerts.** Fiber node `ERROR` lines (such as the watchtower failing to reach the CKB RPC) and
+  failed, crashed or out-of-memory Railway deploys now raise alerts. New routes
+  `POST /api/ops/node-alert` and `POST /api/ops/railway/:secret`.
+- **Slack app.** A proper deployed app (`slack deploy` with a deploy hook) replaces the CLI's development
+  install. The template's sample command, shortcut and message handler are gone; the app asks only for
+  `chat:write` and `chat:write.public`; its Home tab shows its status; `/health` follows the Slack
+  connection. Lint runs in CI.
+- Shared alert tokens must be 32+ characters on both sides. The hub redeploys from `main`; the SQLite
+  experimental warning is silenced.
+
 ## 1.3.0 (30 December 2026)
 
 - **Slack alerts app.** `integrations/slack` is a Bolt for JavaScript app ("Evenlane alerts") that runs

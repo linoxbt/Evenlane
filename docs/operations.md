@@ -45,16 +45,33 @@ channel, and put the new node folders on the volume by hand.
 |---|---|
 | `EVENLANE_PAYMENTS_FROZEN=1` | Pay requests answer 503; nothing is sent; the rebalancer pauses. |
 | `EVENLANE_BACKUP_KEEP` | Boot backups to keep (default 10). |
-| `EVENLANE_PURGE_RETIRED_NODES=1` | Hub only: on boot, delete `/data/fiber.transferred-*` (the retired copy left by the move). |
+| `EVENLANE_PURGE_RETIRED_NODES=1` | Hub only: on boot, delete `/data/fiber.transferred-*` (the retired copy left by the move). Set to `0` once that copy is gone. |
+| `EVENLANE_HUB_URL`, `EVENLANE_OPS_TOKEN` | Nodes service: where fnn `ERROR` lines are sent as alerts (`POST /api/ops/node-alert`). Unset: they are only logged. |
 
 ## Alerts and stuck payments
 The hub raises an alert when a payment stays unresolved for 30 minutes (including one the payer node
 keeps reporting in flight), when a payment pays more than was left on a share, when a payment recorded
-as not sent turns out to have succeeded, and when a rebalance fails. Each alert is logged as
-`NEEDS OPERATOR` and, with `EVENLANE_ALERT_WEBHOOK_URL` (https), POSTed there: a Slack incoming
-webhook (`hooks.slack.com`) gets `{"text": …}`, a Discord webhook gets `{"content": …}`, and any other
-endpoint gets JSON with both plus the alert's fields. The same alert about the same payment goes out at
-most once an hour. `POST /api/ops/alert-test` sends one test message and says whether it arrived.
+as not sent turns out to have succeeded, when a rebalance fails, when a Fiber node logs an `ERROR`
+(for example the watchtower failing to reach the CKB RPC), when a Railway deployment fails or crashes,
+and when the Slack alerts app stops answering. Each alert is logged as `NEEDS OPERATOR` and, with
+`EVENLANE_ALERT_WEBHOOK_URL`, POSTed there: a Slack incoming webhook (`hooks.slack.com`) gets
+`{"text": …}`, a Discord webhook gets `{"content": …}`, and any other endpoint (such as the Slack app)
+gets JSON with both plus the alert's fields.
+
+- **Delivery is retried** after 5 s, 30 s, 2 min, 10 min and 30 min. An alert that still did not get
+  through is logged as `alert NOT delivered`.
+- **Fallback.** With `EVENLANE_ALERT_SLACK_BOT_TOKEN` and `EVENLANE_ALERT_SLACK_CHANNEL`, an alert the
+  main target can't take is posted straight to Slack's `chat.postMessage` with the bot token.
+- **Watchdog.** Every 5 minutes the hub checks the Slack app's `/health`. Two failures in a row raise
+  `alerts_down`, which goes straight to Slack.
+- **Hourly limit.** The same alert about the same thing goes out at most once an hour; the times are kept
+  in the database, so a restart does not repeat them.
+- **Railway deploy failures.** A project webhook for `Deployment.failed`, `Deployment.crashed` and
+  `Deployment.oom_killed` points at `POST /api/ops/railway/<EVENLANE_RAILWAY_WEBHOOK_TOKEN>` (Railway can't
+  send a header, so the secret is in the path, and the hub never logs that route).
+
+`POST /api/ops/alert-test` sends one test message and says whether, and how (`primary` or `fallback`),
+it arrived.
 
 With `EVENLANE_OPS_TOKEN` (32+ characters) set:
 - `GET /api/ops/attention` lists stuck and overpaid payments;
@@ -116,13 +133,27 @@ Two copies of one node's channel state must never both run, so the state moves e
    one boot to delete the retired copy (it holds the node keys), and remove `EVENLANE_EXPORT_FIBER`,
    `EVENLANE_TRANSFER_TOKEN` and `EVENLANE_NODES_BUNDLE_KEY` from the hub.
 
+## Deploys
+
+| Service | How it deploys |
+| --- | --- |
+| `evenlane` (hub) | from `main` on Railway, when `apps/`, `packages/`, the Dockerfile, the lockfile or the start scripts change |
+| `evenlane-slack` | from `main` on Railway, when `integrations/slack/` changes |
+| `fiber-nodes` | pinned to a commit; move it by hand (`connect-service-source` with a commit) after a release, because each restart reloads channel state |
+| Netlify (web app) | manual until the repository is linked: in Netlify, open the site → **Site configuration** → **Build & deploy** → **Link repository**, choose `linoxbt/evenlane` and branch `main`; the build command and publish directory come from `netlify.toml` |
+
 ## Sending alerts to Slack
 
 ### Through the Evenlane alerts app (hosted setup)
 
 The `evenlane-slack` Railway service runs the Slack app in [integrations/slack](../integrations/slack)
-(app ID `A0D0U6C0Z5K`, bot "Evenlane alerts"). The hub posts each alert to it over the private network, and
-the bot posts it to the channel.
+(deployed app ID `A0D0TE13W3V`, bot "Evenlane alerts"; the development app `A0D0U6C0Z5K` is only for
+`slack run`). The hub posts each alert to it over the private network, and the bot posts it to the channel.
+
+The deployed app is made with the Slack CLI: `slack deploy --team <team ID> --app deployed` creates and
+installs it and runs the project's deploy hook (`.slack/deploy-railway-vars.sh`), which writes the app's
+fresh tokens to the private file named by `SLACK_TOKENS_OUT`. Set them on the service below and delete the
+file. Re-running `slack deploy` updates the same app (its ID is in `.slack/apps.json`).
 
 | Service | Variable | Value |
 | --- | --- | --- |
@@ -132,6 +163,7 @@ the bot posts it to the channel.
 | evenlane-slack | `ALERT_CHANNEL` | the channel's ID (in Slack: channel name → **View channel details**, at the bottom) |
 | evenlane (hub) | `EVENLANE_ALERT_WEBHOOK_URL` | `http://evenlane-slack.railway.internal:8080/alerts` |
 | evenlane (hub) | `EVENLANE_ALERT_WEBHOOK_TOKEN` | the same value as `ALERT_TOKEN` |
+| evenlane (hub) | `EVENLANE_ALERT_SLACK_BOT_TOKEN`, `EVENLANE_ALERT_SLACK_CHANNEL` | the same bot token and channel, for the fallback |
 
 Check delivery with `POST /api/ops/alert-test` (below). A `401` from the app means the two tokens differ; a
 `502` means Slack refused the post (check the bot token and the channel ID).

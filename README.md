@@ -13,7 +13,7 @@
   <a href="https://github.com/linoxbt/evenlane/actions/workflows/ci.yml"><img src="https://github.com/linoxbt/evenlane/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="https://img.shields.io/badge/CKB-testnet-3cc68a" alt="CKB testnet" />
   <img src="https://img.shields.io/badge/Fiber-fnn%200.10.1-b8ec7c" alt="Fiber fnn 0.10.1" />
-  <img src="https://img.shields.io/badge/tests-102%20passing-173d1f" alt="102 tests passing" />
+  <img src="https://img.shields.io/badge/tests-111%20passing-173d1f" alt="111 tests passing" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-c9d1e0" alt="MIT license" /></a>
 </p>
 
@@ -79,7 +79,7 @@ chain and settles as fast as two nodes can talk.
 | **Partial payments** | A share can be paid in parts. The rest stays open, and the app shows "0.4 paid, 0.6 left". |
 | **Public proof** | Every payment has a page at `/proof/<hash>` that checks, in your browser, that SHA-256 of the payment secret equals the payment hash. Only the paid node can produce that secret. |
 | **Never pays twice** | An unclear outcome (a timeout, a dropped connection) leaves the payment pending and is checked again on the node that sent it. It is marked failed only when that node confirms nothing was sent. |
-| **Operator alerts in Slack** | A stuck payment, an overpayment, a late success or a failed rebalance is posted to a Slack channel by the Evenlane alerts bot (a Slack incoming webhook or Discord works too). |
+| **Operator alerts in Slack** | A stuck payment, an overpayment, a late success, a failed rebalance, a Fiber node error or a failed deploy is posted to a Slack channel by the Evenlane alerts bot. Delivery is retried, falls back to posting straight to Slack, and a watchdog reports when the bot itself is down. |
 | **Spending limits** | The hosted demo caps each payment, each tab per day and the whole hub per day, and tells people how much they can pay now. |
 | **No account** | Join with a link or a code. Your device keeps a private token for the tab; the hub stores only its SHA-256. |
 
@@ -126,8 +126,8 @@ npm install
 npm test
 ```
 
-89 tests across the money rules, the Fiber adapter, the payment engine, the HTTP API, own-node
-settlement, partial payments, alerts and the node move. They need no Fiber node: a fake port in
+98 tests across the money rules, the Fiber adapter, the payment engine, the HTTP API, own-node
+settlement, partial payments, alerts, the node log watcher and the node move. They need no Fiber node: a fake port in
 `packages/fiber-port/test/` stands in for one. The Slack alerts app has 13 more:
 
 ```bash
@@ -270,7 +270,7 @@ These are stated, not hidden.
 
 | Check | Runs | Result |
 | --- | --- | --- |
-| Unit and integration tests (`npm test`) | every push, in CI | 89 / 89 pass |
+| Unit and integration tests (`npm test`) | every push, in CI | 98 / 98 pass |
 | Slack alerts app tests (`npm test --prefix integrations/slack`) | every push, in CI | 13 / 13 pass |
 | Alert delivery to Slack (`POST /api/ops/alert-test`) | 30 Dec | delivered: the bot posted the test alert in the channel |
 | Payments settled on testnet | 22 | 22 succeeded, 0 fees, 19 with a secret that checks |
@@ -350,7 +350,9 @@ heading; motion stops when the device asks for reduced motion.
 | `GET /api/ops/attention` | operator | stuck and overpaid payments |
 | `GET /api/ops/evidence` | operator | node report and every payment (no names or tokens) |
 | `GET /api/ops/trips` · `POST /api/ops/trips/:id/archive` | operator | list tabs; archive a test tab |
-| `POST /api/ops/alert-test` | operator | send a test alert and report delivery |
+| `POST /api/ops/alert-test` | operator | send a test alert and report delivery (`primary` or `fallback`) |
+| `POST /api/ops/node-alert` | operator | an `ERROR` line from a Fiber node, sent by the nodes service; raises a `node_error` alert |
+| `POST /api/ops/railway/:secret` | Railway webhook | a failed or crashed deployment; raises a `deploy_failed` alert |
 
 ## Configuration
 
@@ -366,7 +368,9 @@ All settings are environment variables; [.env.example](.env.example) lists every
 | `PAY_LIMIT_PER_HOUR`, `RATE_LIMIT_PER_MIN` | payments per hour and requests per minute per client |
 | `EVENLANE_PAYMENTS_FROZEN` | `1`: send nothing and pause the rebalancer (while restoring nodes) |
 | `EVENLANE_REBALANCE`, `EVENLANE_REBALANCE_EVERY_MS` | move funds back to the paying node when its side falls below 40% |
-| `EVENLANE_ALERT_WEBHOOK_URL`, `EVENLANE_ALERT_WEBHOOK_TOKEN` | where alerts go: the Evenlane Slack app on the private network (with its shared token), or a Slack or Discord incoming webhook |
+| `EVENLANE_ALERT_WEBHOOK_URL`, `EVENLANE_ALERT_WEBHOOK_TOKEN` | where alerts go: the Evenlane Slack app on the private network (with its shared token, 32+ characters), or a Slack or Discord incoming webhook |
+| `EVENLANE_ALERT_SLACK_BOT_TOKEN`, `EVENLANE_ALERT_SLACK_CHANNEL` | fallback: post straight to Slack when the Slack app can't take an alert |
+| `EVENLANE_RAILWAY_WEBHOOK_TOKEN` | secret path segment for Railway's deploy-failure webhook |
 | `EVENLANE_OPS_TOKEN` | bearer token (32+ characters) for the `/api/ops` routes |
 | `EVENLANE_ROLE` | `nodes`: run only the two fnn nodes (the separate nodes service) |
 | `DATABASE_PATH`, `WEB_DIST`, `CORS_ORIGINS` | database file, built web app, allowed browser origins |
@@ -381,8 +385,14 @@ The Slack alerts app (`evenlane-slack` service) takes `SLACK_BOT_TOKEN`, `SLACK_
 
 - **Hosting.** Netlify serves the web app; Railway runs the hub, a separate `fiber-nodes` service (so
   deploying the hub never restarts the nodes) and the `evenlane-slack` alerts app. The image checks the fnn binary's SHA-256 before installing it.
-- **Alerts.** A stuck payment (30 minutes unresolved), an overpayment, a late success and a failed rebalance
-  are logged as `NEEDS OPERATOR` and sent to `EVENLANE_ALERT_WEBHOOK_URL`, at most once an hour each.
+- **Deploys.** The hub and the Slack app redeploy from `main` when their files change. The nodes service
+  is pinned to a commit and moved by hand, because a restart restores channel state from its volume.
+  Netlify deploys are manual until the repository is linked in Netlify (see
+  [docs/operations.md](docs/operations.md#deploys)).
+- **Alerts.** A stuck payment (30 minutes unresolved), an overpayment, a late success, a failed rebalance,
+  a Fiber node `ERROR` line and a failed or crashed Railway deploy are logged as `NEEDS OPERATOR` and sent
+  to `EVENLANE_ALERT_WEBHOOK_URL`, at most once an hour each. Delivery is retried for about 45 minutes and
+  falls back to posting straight to Slack; a watchdog reports when the Slack app stops answering.
   In the hosted setup they go to Slack through the Evenlane alerts app
   ([integrations/slack](integrations/slack)), a Bolt app that takes them over Railway's private network
   and posts them with its bot; an incoming webhook works too. Setup and the delivery check
@@ -418,7 +428,7 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 
 ### Quality
 
-- **Tests:** `npm test` runs 89 cases with Node's test runner, including the audit and review findings
+- **Tests:** `npm test` runs 98 cases with Node's test runner, including the audit and review findings
   as named regression tests; the Slack app adds 13.
 - **CI:** type checks, both test suites and the production build on every push
   ([workflow](.github/workflows/ci.yml)).
