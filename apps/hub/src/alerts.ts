@@ -173,7 +173,7 @@ export function makeAlert(opts: {
 
   const textOf = (kind: AlertKind, info: Record<string, unknown>) => {
     const detail = Object.entries(info)
-      .filter(([, v]) => v !== undefined && v !== null)
+      .filter(([k, v]) => k !== "key" && v !== undefined && v !== null && v !== "")
       .map(([k, v]) => `${k}: ${String(v)}`)
       .join("\n");
     return `${prefix}: ${TITLES[kind]}${detail ? `\n${detail}` : ""}`;

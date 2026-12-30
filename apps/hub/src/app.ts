@@ -488,15 +488,17 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       const type = String(b.type ?? "");
       if (!RAILWAY_FAILURES.has(type)) return { ok: true, ignored: true };
       const res = (b.resource ?? {}) as Record<string, any>;
-      const service = String(res.service?.name ?? b.service?.name ?? "unknown service");
-      const deployment = String(res.deployment?.id ?? b.deployment?.id ?? "");
+      const str = (v: unknown) => (typeof v === "string" && v ? v.slice(0, 200) : undefined);
+      const service = str(res.service?.name) ?? "a service (not named in the event)";
+      const deployment = str(res.deployment?.id) ?? str(b.details?.id);
       opts.alert?.("deploy_failed", {
-        key: `${service}:${deployment || type}`,
+        key: `${service}:${deployment ?? type}`,
         event: type,
         service,
-        environment: String(res.environment?.name ?? b.environment?.name ?? ""),
+        environment: str(res.environment?.name),
         deployment,
-        status: String(b.details?.status ?? b.status ?? ""),
+        commit: str(b.details?.commitHash)?.slice(0, 7),
+        message: str(b.details?.commitMessage)?.split("\n")[0],
       });
       return { ok: true };
     });

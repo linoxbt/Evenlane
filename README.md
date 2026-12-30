@@ -13,7 +13,7 @@
   <a href="https://github.com/linoxbt/evenlane/actions/workflows/ci.yml"><img src="https://github.com/linoxbt/evenlane/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="https://img.shields.io/badge/CKB-testnet-3cc68a" alt="CKB testnet" />
   <img src="https://img.shields.io/badge/Fiber-fnn%200.10.1-b8ec7c" alt="Fiber fnn 0.10.1" />
-  <img src="https://img.shields.io/badge/tests-111%20passing-173d1f" alt="111 tests passing" />
+  <img src="https://img.shields.io/badge/tests-112%20passing-173d1f" alt="112 tests passing" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-c9d1e0" alt="MIT license" /></a>
 </p>
 
@@ -126,7 +126,7 @@ npm install
 npm test
 ```
 
-98 tests across the money rules, the Fiber adapter, the payment engine, the HTTP API, own-node
+99 tests across the money rules, the Fiber adapter, the payment engine, the HTTP API, own-node
 settlement, partial payments, alerts, the node log watcher and the node move. They need no Fiber node: a fake port in
 `packages/fiber-port/test/` stands in for one. The Slack alerts app has 13 more:
 
@@ -270,7 +270,7 @@ These are stated, not hidden.
 
 | Check | Runs | Result |
 | --- | --- | --- |
-| Unit and integration tests (`npm test`) | every push, in CI | 98 / 98 pass |
+| Unit and integration tests (`npm test`) | every push, in CI | 99 / 99 pass |
 | Slack alerts app tests (`npm test --prefix integrations/slack`) | every push, in CI | 13 / 13 pass |
 | Alert delivery to Slack (`POST /api/ops/alert-test`) | 30 Dec | delivered: the bot posted the test alert in the channel |
 | Payments settled on testnet | 22 | 22 succeeded, 0 fees, 19 with a secret that checks |
@@ -428,7 +428,7 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 
 ### Quality
 
-- **Tests:** `npm test` runs 98 cases with Node's test runner, including the audit and review findings
+- **Tests:** `npm test` runs 99 cases with Node's test runner, including the audit and review findings
   as named regression tests; the Slack app adds 13.
 - **CI:** type checks, both test suites and the production build on every push
   ([workflow](.github/workflows/ci.yml)).

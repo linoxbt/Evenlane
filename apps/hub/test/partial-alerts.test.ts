@@ -350,3 +350,15 @@ test("node errors and Railway deploy failures become alerts; both routes are pro
   const off = setup(new FakeFiberPort());
   assert.equal((await off.call("POST", `/api/ops/railway/${RW}`, { type: "Deployment.crashed" })).status, 404);
 });
+
+test("alert text leaves out the internal key and empty fields", async () => {
+  let text = "";
+  const fetchImpl = (async (_u: any, init: any) => {
+    text = JSON.parse(init.body).text;
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  makeAlert({ webhookUrl: "https://hooks.slack.com/services/T/B/x", log: quietLog, fetchImpl })("deploy_failed", { key: "svc:d1", service: "fiber-nodes", deployment: "", commit: undefined });
+  await tick();
+  assert.match(text, /service: fiber-nodes/);
+  assert.doesNotMatch(text, /key:|deployment:|commit:/);
+});
