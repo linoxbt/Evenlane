@@ -287,6 +287,7 @@ These are stated, not hidden.
 | Alert delivery to Slack (`POST /api/ops/alert-test`) | 30 Dec | delivered: the bot posted the test alert in the channel |
 | Payments settled on testnet | 30 | 30 succeeded, 0 fees, 27 with a secret that checks |
 | Live API check (`npm run live:api`) | see [live checks](docs/live-checks.md) | two-part payment, both proofs check |
+| Live stablecoin check (`npm run live:token`) | see [live checks](docs/live-checks.md) | 6 tUSD share paid over the tUSD channel, proof names tUSD |
 | Live phone check (`npm run live:phone`) | see [live checks](docs/live-checks.md) | part payment from the pay sheet, proof verified in the browser, no page errors |
 | Payment time on the hosted app | every timed run | 2.1 to 2.9 s from request to settled |
 | Nodes restarted with a fresh encrypted backup | 2 restarts on 29 Dec (22:19, 23:28 UTC) | backup uploaded each time; payments worked after each |
@@ -452,7 +453,7 @@ docs/                  testnet evidence, live checks, operations, spec, product 
   [docs/test-results.md](docs/test-results.md).
 - **CI:** `pnpm verify` on a fresh pnpm install and `npm run verify` on the npm install the deploys use,
   on every push ([workflow](.github/workflows/ci.yml)).
-- **Live checks:** `npm run live:api`, `live:phone`, `live:guests` and `live:own-nodes` exercise the
+- **Live checks:** `npm run live:api`, `live:token`, `live:phone`, `live:guests` and `live:own-nodes` exercise the
   hosted app with real testnet payments and log every run.
 - **Code:** strict TypeScript, a pure ledger, one module per page, one boundary to Fiber.
 
@@ -470,7 +471,7 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 | Rebalancing (both directions) | Verified with the fake port | Verified: moved 500 CKB toward the receiving node on 30 Dec; runs every 10 minutes |
 | Node move and backups | Verified (move, checksum, S3 signing) | Verified: moved once; every restart uploads an encrypted backup; the restore drill passed on the 30 Dec backup |
 | Postgres store, several hub instances | Verified on Postgres in CI: one payment and one refusal when two instances pay the same share at once; leader failover; SQLite copy check | Verified: 270 events copied from SQLite with identical totals; 2 hub replicas serve traffic; payments pass on both |
-| Stablecoin tabs (token channels) | Verified: token invoices, token-only routing, wrong-token invoices refused, caps per token | tUSD minted on testnet (`0x1112a12f…`), nodes list it. No tUSD channel or payment yet |
+| Stablecoin tabs (token channels) | Verified: token invoices, token-only routing, wrong-token invoices refused, caps per token | Verified: 10,000 tUSD channel opened (`0x9e3b798b…`); a 6 tUSD share paid over it in 2.4 s, no fee (`0x7b153e20…`); the channel moved 6 tUSD, the CKB channel nothing |
 | Mainnet | Verified: hub-node tabs refused | Not run. Only own-node tabs would run there |
 
 ## Hackathon requirements

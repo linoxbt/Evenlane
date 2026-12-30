@@ -10,7 +10,9 @@ Dates are UTC. Evenlane runs on CKB testnet only.
   Amounts show in the tab's unit everywhere, including proofs and the landing page.
 - **Token channels.** The nodes service adds tokens to both nodes' `udt_whitelist` at boot
   (`EVENLANE_NODE_UDTS`); `POST /api/ops/token-channel` opens one with a separate channel-only node token.
-  A testnet dollar, tUSD, was minted for this (`0x1112a12f…`); the live nodes now list it.
+  A testnet dollar, tUSD, was minted for this (`0x1112a12f…`), a 10,000 tUSD channel opened between the
+  hub's nodes (`0x9e3b798b…`), and a 6 tUSD share paid over it live in 2.4 s with no fee
+  (`npm run live:token`).
 - **Postgres and several hub instances.** With `DATABASE_URL` the hub stores its log in Postgres; writes
   are serialized, one instance leads the sweeper and rebalancer, and a unique index stops two instances
   paying the same share. The live hub moved from SQLite (270 events, totals identical) and runs 2 replicas.
