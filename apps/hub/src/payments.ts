@@ -127,7 +127,7 @@ export class PaymentEngine {
       throw new HttpError(409, "OWN_NODES", "Everyone in this tab pays from their own Fiber node. Open the share to see the invoice and pay it from your node.");
     }
     const first = await this.checkPayable(trip, member, obligationId, expectedAmountMinor, amountMinor);
-    await this.port.checkRoute({ debtorMemberId: first.ob.fromMemberId, creditorMemberId: first.ob.toMemberId, amountMinor: first.amount.toString() });
+    await this.port.checkRoute({ debtorMemberId: first.ob.fromMemberId, creditorMemberId: first.ob.toMemberId, amountMinor: first.amount.toString(), asset: trip.asset });
     const payerNode = this.port.payerNodeFor ? await this.port.payerNodeFor(first.ob.fromMemberId) : null;
 
     // Checked again after the route check. Two requests can still pass this together (on one instance or

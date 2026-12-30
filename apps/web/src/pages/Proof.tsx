@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { formatMinor } from "@evenlane/ledger";
 import { api, ApiError, type PaymentProof } from "../api.ts";
 import { PageHero } from "../marketing.tsx";
-import { CopyButton, usePageTitle } from "../ui.tsx";
+import { CopyButton, amountWithUnit, usePageTitle } from "../ui.tsx";
 
 /** sha256 of a 0x-hex preimage, computed in this browser, so the check does not trust the hub. */
 async function sha256Hex(preimage: string): Promise<string> {
@@ -65,7 +64,7 @@ export default function Proof() {
             <dl className="proof-grid">
               <dt>Amount</dt>
               <dd>
-                {formatMinor(proof.amountMinor)} CKB{proof.feeMinor === "0" ? " · no fee" : proof.feeMinor ? ` · fee ${formatMinor(proof.feeMinor)} CKB` : ""}
+                {amountWithUnit(proof.amountMinor, proof.asset)}{proof.feeMinor === "0" ? " · no fee" : proof.feeMinor ? ` · fee ${amountWithUnit(proof.feeMinor, proof.asset)}` : ""}
               </dd>
               <dt>Network</dt>
               <dd>Fiber on CKB {proof.network}</dd>

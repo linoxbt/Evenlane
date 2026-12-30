@@ -454,7 +454,11 @@ export class Store {
     const live = `trip_id IN (SELECT id FROM trips WHERE ${this.j("archivedAt")} IS NULL)`;
     const done = await this.many<Payment>("SELECT data FROM payments WHERE status = 'succeeded' ORDER BY seq DESC");
     const keys = new Map<string, string>();
-    for (const t of await this.many<Trip>("SELECT data FROM trips")) keys.set(t.id, assetKeyOf(t.asset));
+    const units = new Map<string, string>();
+    for (const t of await this.many<Trip>("SELECT data FROM trips")) {
+      keys.set(t.id, assetKeyOf(t.asset));
+      units.set(t.id, t.asset?.kind === "udt" ? t.asset.name : "CKB");
+    }
     const settled: Record<string, bigint> = {};
     for (const p of done) { const k = keys.get(p.tripId) ?? "ckb"; settled[k] = (settled[k] ?? 0n) + BigInt(p.amountMinor); }
     return {
@@ -464,7 +468,7 @@ export class Store {
       payments: done.length,
       settledMinor: (settled.ckb ?? 0n).toString(),
       settledByAsset: Object.fromEntries(Object.entries(settled).map(([k, v]) => [k, v.toString()])),
-      recent: done.slice(0, recent).map((p) => ({ paymentHash: p.paymentHash, amountMinor: p.amountMinor, feeMinor: p.feeMinor, asset: keys.get(p.tripId) ?? "ckb", at: p.settledAt ?? p.createdAt, proofBy: p.proofBy ?? null })),
+      recent: done.slice(0, recent).map((p) => ({ paymentHash: p.paymentHash, amountMinor: p.amountMinor, feeMinor: p.feeMinor, asset: keys.get(p.tripId) ?? "ckb", unit: units.get(p.tripId) ?? "CKB", at: p.settledAt ?? p.createdAt, proofBy: p.proofBy ?? null })),
     };
   }
 

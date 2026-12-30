@@ -1,4 +1,4 @@
-import type { Obligation, Payment, PublicMember, Receipt, Settlement, Trip, TripView } from "@evenlane/shared";
+import type { Asset, AssetOption, Obligation, Payment, PublicMember, Receipt, Settlement, Trip, TripView } from "@evenlane/shared";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public body?: any) {
@@ -64,19 +64,22 @@ export function forget(tripId: string) {
 }
 
 type Joined = { trip: Trip; member: PublicMember; token: string };
-export type NetworkStats = { tabs: number; people: number; receipts: number; payments: number; settledMinor: string; recent: { paymentHash: string | null; amountMinor: string; feeMinor: string | null; at: string; proofBy?: "payer" | "payee" | null }[] };
-export type PaymentProof = { paymentHash: string; preimage: string | null; payeePubkey: string | null; amountMinor: string; feeMinor: string | null; settledAt: string | null; network: string; custody: "hub" | "member"; proofBy?: "payer" | "payee" | null };
-export type JoinPreview = { tripId: string; tripName: string; settlement?: Settlement; members: string[] };
+export type NetworkStats = { tabs: number; people: number; receipts: number; payments: number; settledMinor: string; recent: { paymentHash: string | null; amountMinor: string; feeMinor: string | null; at: string; proofBy?: "payer" | "payee" | null; unit?: string }[] };
+export type PaymentProof = { paymentHash: string; preimage: string | null; payeePubkey: string | null; amountMinor: string; feeMinor: string | null; settledAt: string | null; network: string; custody: "hub" | "member"; proofBy?: "payer" | "payee" | null; asset?: Asset | null };
+export type JoinPreview = { tripId: string; tripName: string; settlement?: Settlement; asset?: Asset; members: string[] };
+/** CKB, or a token the hub offers, by name. */
+export type AssetChoice = { kind: "ckb" } | { kind: "udt"; name: string };
 
 // Conditional loads: the hub answers 304 when the tab has not changed since the last load.
 const lastView = new Map<string, { etag: string; view: TripView }>();
 
 export const api = {
-  health: () => call<{ ok: boolean; fiberMode: "live"; network: string; settlement?: "organizer" | "any"; hubTabs?: boolean }>("GET", "/health").then((r) => r.data),
+  health: () => call<{ ok: boolean; fiberMode: "live"; network: string; settlement?: "organizer" | "any"; hubTabs?: boolean; assets?: AssetOption[] }>("GET", "/health").then((r) => r.data),
   stats: () => call<NetworkStats>("GET", "/stats").then((r) => r.data),
   proof: (hash: string) => call<PaymentProof>("GET", `/proof/${encodeURIComponent(hash)}`).then((r) => r.data),
-  async createTrip(name: string, displayName: string, settlement: Settlement = "hub", fiberPubkey?: string) {
-    const { data } = await call<Joined>("POST", "/trips", { name, displayName, asset: { kind: "ckb", network: "testnet" }, settlement, ...(fiberPubkey ? { fiberPubkey } : {}) });
+  async createTrip(name: string, displayName: string, settlement: Settlement = "hub", fiberPubkey?: string, asset: AssetChoice = { kind: "ckb" }) {
+    const body = asset.kind === "udt" ? { kind: "udt", name: asset.name } : { kind: "ckb", network: "testnet" };
+    const { data } = await call<Joined>("POST", "/trips", { name, displayName, asset: body, settlement, ...(fiberPubkey ? { fiberPubkey } : {}) });
     remember(data.trip, data.member, data.token);
     return data;
   },

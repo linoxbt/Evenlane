@@ -11,7 +11,7 @@ export class FakeFiberPort implements FiberPort {
   private payments = new Map<string, FiberPayResult>();
   private byInvoice = new Map<string, string>();
 
-  async checkRoute(): Promise<void> {}
+  async checkRoute(_input?: { debtorMemberId: string; creditorMemberId: string; amountMinor: string; asset?: Asset }): Promise<void> {}
   async payerNodeFor(): Promise<string> {
     return "payer:fake";
   }

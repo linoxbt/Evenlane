@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Obligation, Payment, PublicMember, TripView } from "@evenlane/shared";
-import { formatMinor, parseDisplayAmount } from "@evenlane/ledger";
+import { parseDisplayAmount } from "@evenlane/ledger";
 import { api, ApiError, forget, getToken } from "../api.ts";
-import { Amount, Avatar, CopyButton, ErrorLine, Icon, Notice, Sheet, ckb, errMsg, friendlyError, plainCkb, short, tintOf, usePageTitle, type Health } from "../ui.tsx";
+import { Amount, Avatar, CopyButton, ErrorLine, Icon, Notice, Sheet, amountWithUnit, decimalsOf, errMsg, friendlyError, fullAmount, plainAmount, short, smallestStep, unitOf, tintOf, usePageTitle, type Health } from "../ui.tsx";
 
 // Kept here (not imported from @evenlane/shared) so this page does not bundle the server's validators.
 const settlementOf = (t: TripView["trip"]) => t.settlement ?? "hub";
@@ -166,6 +166,8 @@ export default function TripPage({ health }: { health: Health | null }) {
 }
 
 function Position({ view, nameOf, onSettle, settleLabel }: { view: TripView; nameOf: (id: string) => string; onSettle?: () => void; settleLabel: string }) {
+  const asset = view.trip.asset;
+  const unit = unitOf(asset);
   const me = view.me.id;
   let owe = 0n,
     owed = 0n;
@@ -191,7 +193,7 @@ function Position({ view, nameOf, onSettle, settleLabel }: { view: TripView; nam
         <span className="balance-label">
           {view.receipts.length === 0 ? "Nothing on the tab yet" : hero === "owed" ? "You're owed in total" : hero === "owe" ? "You owe in total" : "You're all square"}
         </span>
-        <Amount minor={(hero === "owe" ? owe : owed).toString()} className="hero-fig" />
+        <Amount minor={(hero === "owe" ? owe : owed).toString()} asset={asset} className="hero-fig" />
         <div className="balance-foot">
           {others.length > 0 ? (
             <>
@@ -218,11 +220,11 @@ function Position({ view, nameOf, onSettle, settleLabel }: { view: TripView; nam
       <div className="tiles">
         <div className={`tile butter ${owe > 0n ? "neg" : ""}`}>
           <span>You owe</span>
-          <strong className="num">{ckb(owe.toString())}</strong>
+          <strong className="num">{amountWithUnit(owe.toString(), asset)}</strong>
         </div>
         <div className={`tile mint ${owed > 0n ? "pos" : ""}`}>
           <span>You're owed</span>
-          <strong className="num">{ckb(owed.toString())}</strong>
+          <strong className="num">{amountWithUnit(owed.toString(), asset)}</strong>
         </div>
       </div>
 
@@ -252,7 +254,7 @@ function Position({ view, nameOf, onSettle, settleLabel }: { view: TripView; nam
                     </span>
                     <span className={`num ${sign}`}>
                       {sign === "pos" ? "+" : sign === "neg" ? "−" : ""}
-                      {ckb(n.amountMinor)}
+                      {amountWithUnit(n.amountMinor, asset)}
                     </span>
                   </li>
                 );
@@ -267,6 +269,8 @@ function Position({ view, nameOf, onSettle, settleLabel }: { view: TripView; nam
 }
 
 function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripView; onAdded: () => void; sectionRef: React.RefObject<HTMLElement>; organizerOnly: boolean }) {
+  const asset = view.trip.asset;
+  const unit = unitOf(asset);
   const [memo, setMemo] = useState("");
   const [amount, setAmount] = useState("");
   const [mode, setMode] = useState<"equal" | "exact">("equal");
@@ -285,16 +289,16 @@ function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripV
 
   const preview = (() => {
     try {
-      const total = BigInt(parseDisplayAmount(amount || "0"));
+      const total = BigInt(parseDisplayAmount(amount || "0", decimalsOf(asset)));
       if (mode === "exact") {
         let sum = 0n;
-        for (const m of people) sum += BigInt(parseDisplayAmount(exact[m.id] || "0"));
+        for (const m of people) sum += BigInt(parseDisplayAmount(exact[m.id] || "0", decimalsOf(asset)));
         const left = total - sum;
-        return left === 0n ? "Shares add up." : left > 0n ? `${formatMinor(left.toString())} CKB still to assign.` : `${formatMinor((-left).toString())} CKB too much.`;
+        return left === 0n ? "Shares add up." : left > 0n ? `${fullAmount(left.toString(), asset)} ${unit} still to assign.` : `${fullAmount((-left).toString(), asset)} ${unit} too much.`;
       }
       if (total === 0n || sharing.length === 0) return null;
       const n = BigInt(sharing.length);
-      return `About ${formatMinor((total / n).toString())} CKB each for ${sharing.length} ${sharing.length === 1 ? "person" : "people"}, exact to the shannon.`;
+      return `About ${fullAmount((total / n).toString(), asset)} ${unit} each for ${sharing.length} ${sharing.length === 1 ? "person" : "people"}, exact to the ${smallestStep(asset)}.`;
     } catch {
       return null;
     }
@@ -305,7 +309,7 @@ function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripV
     setError(null);
     let totalMinor: string;
     try {
-      totalMinor = parseDisplayAmount(amount);
+      totalMinor = parseDisplayAmount(amount, decimalsOf(asset));
     } catch (err) {
       return setError(errMsg(err));
     }
@@ -313,7 +317,7 @@ function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripV
     let participants: string[] | undefined;
     if (mode === "exact") {
       try {
-        shares = people.map((m) => ({ memberId: m.id, amountMinor: parseDisplayAmount(exact[m.id] || "0") }));
+        shares = people.map((m) => ({ memberId: m.id, amountMinor: parseDisplayAmount(exact[m.id] || "0", decimalsOf(asset)) }));
       } catch (err) {
         return setError(errMsg(err));
       }
@@ -356,7 +360,7 @@ function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripV
               <input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="Dinner" required maxLength={120} />
             </label>
             <label className="amount">
-              Amount (CKB)
+              Amount ({unit})
               <input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="10" inputMode="decimal" required className="num" />
             </label>
           </div>
@@ -408,6 +412,8 @@ function ReceiptForm({ view, onAdded, sectionRef, organizerOnly }: { view: TripV
 }
 
 function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: string) => string; onPay: (o: Obligation) => void }) {
+  const asset = view.trip.asset;
+  const unit = unitOf(asset);
   if (view.receipts.length === 0) return null;
   const pending = new Set(view.payments.filter((p) => p.status === "pending").map((p) => p.obligationId));
   const pendingDirect = new Set(view.payments.filter((p) => p.status === "pending" && p.mode === "direct").map((p) => p.obligationId));
@@ -437,7 +443,7 @@ function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: str
                     paid by {nameOf(r.paidByMemberId)} · {r.splitMode === "equal" ? `split ${people} ways` : "exact amounts"}
                   </span>
                 </div>
-                <span className="num total">{ckb(r.totalMinor)}</span>
+                <span className="num total">{amountWithUnit(r.totalMinor, asset)}</span>
               </div>
               <ul className="obs">
                 {obs.length === 0 && <li className="muted small">Nobody owes anything for this one.</li>}
@@ -453,13 +459,13 @@ function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: str
                         {nameOf(o.fromMemberId)} → {nameOf(o.toMemberId)}
                         {offset > 0n && (
                           <span className="muted small block">
-                            {formatMinor(offset.toString())} cancelled out against a debt the other way
-                            {o.status === "open" ? `, ${formatMinor(left.toString())} left` : ""}
+                            {fullAmount(offset.toString(), asset)} cancelled out against a debt the other way
+                            {o.status === "open" ? `, ${fullAmount(left.toString(), asset)} left` : ""}
                           </span>
                         )}
-                        {partPaid && offset === 0n && <span className="muted small block">{plainCkb(o.settledMinor)} paid, {plainCkb(left.toString())} left</span>}
+                        {partPaid && offset === 0n && <span className="muted small block">{plainAmount(o.settledMinor, asset)} paid, {plainAmount(left.toString(), asset)} left</span>}
                       </span>
-                      <span className="num">{formatMinor(o.amountMinor)}</span>
+                      <span className="num">{fullAmount(o.amountMinor, asset)}</span>
                       {o.status === "paid" ? (
                         paid ? (
                           <span className="paid-tag" title={paid.paymentHash ?? ""}>Paid</span>
@@ -496,6 +502,8 @@ function Obligations({ view, nameOf, onPay }: { view: TripView; nameOf: (id: str
 }
 
 function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => string }) {
+  const asset = view.trip.asset;
+  const unit = unitOf(asset);
   const done = view.payments;
   if (done.length === 0) return null;
   const obs = new Map(view.obligations.map((o) => [o.id, o] as const));
@@ -531,7 +539,7 @@ function Payments({ view, nameOf }: { view: TripView; nameOf: (id: string) => st
                 </span>
                 <span className={`num ${p.status === "succeeded" ? (toMe ? "pos" : "") : "muted"}`}>
                   {p.status === "succeeded" && toMe ? "+" : ""}
-                  {ckb(p.amountMinor)}
+                  {amountWithUnit(p.amountMinor, asset)}
                 </span>
               </div>
               {p.paymentHash && (
@@ -619,6 +627,8 @@ type PayPanelProps = {
 const minOf = (...xs: (bigint | null)[]) => xs.filter((x): x is bigint => x !== null).reduce((a, b) => (b < a ? b : a));
 
 function PayPanel({ tripId, view, obligation, creditor, next, nextName, onNext, onClose }: PayPanelProps) {
+  const asset = view.trip.asset;
+  const unit = unitOf(asset);
   const [stage, setStage] = useState<Stage>("confirm");
   const [payment, setPayment] = useState<Payment | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -635,18 +645,18 @@ function PayPanel({ tripId, view, obligation, creditor, next, nextName, onNext, 
   const lim = view.limits;
   const big = (x: string | null | undefined) => (x == null ? null : BigInt(x));
   const canNow = minOf(left, big(lim?.maxPaymentMinor), big(lim?.tabLeftTodayMinor), big(lim?.hubLeftTodayMinor));
-  const [amountText, setAmountText] = useState(plainCkb((canNow > 0n ? canNow : left).toString()));
+  const [amountText, setAmountText] = useState(plainAmount((canNow > 0n ? canNow : left).toString(), asset));
   let chosen: bigint | null = null;
   let amountError: string | null = null;
   try {
-    chosen = BigInt(parseDisplayAmount(amountText || "0"));
+    chosen = BigInt(parseDisplayAmount(amountText || "0", decimalsOf(asset)));
     if (chosen === 0n) amountError = "Enter an amount above zero.";
-    else if (chosen > left) amountError = `Only ${plainCkb(leftMinor)} CKB is left on this share.`;
-    else if (chosen > canNow) amountError = `This hub can send at most ${plainCkb(canNow.toString())} CKB for this share right now.`;
+    else if (chosen > left) amountError = `Only ${plainAmount(leftMinor, asset)} ${unit} is left on this share.`;
+    else if (chosen > canNow) amountError = `This hub can send at most ${plainAmount(canNow.toString(), asset)} ${unit} for this share right now.`;
   } catch (e) {
     amountError = errMsg(e);
   }
-  const shown = formatMinor((chosen ?? left).toString());
+  const shown = fullAmount((chosen ?? left).toString(), asset);
   const partial = chosen !== null && chosen < left;
 
   function finish(p: Payment) {
@@ -720,10 +730,10 @@ function PayPanel({ tripId, view, obligation, creditor, next, nextName, onNext, 
           </span>
         </span>
         <div className="pay-amount">
-          <span className="num">{shown}</span> <span>CKB</span>
+          <span className="num">{shown}</span> <span>{unit}</span>
         </div>
         <p className="small">
-          {partial ? `${plainCkb(leftMinor)} CKB is left on this share; the rest stays open. ` : ""}
+          {partial ? `${plainAmount(leftMinor, asset)} ${unit} is left on this share; the rest stays open. ` : ""}
           Sent over a Fiber payment channel between the hub's two nodes on CKB testnet.
         </p>
       </div>
@@ -731,15 +741,15 @@ function PayPanel({ tripId, view, obligation, creditor, next, nextName, onNext, 
       {stage === "confirm" && (
         <>
           <label className="pay-part">
-            Amount to pay now (CKB)
+            Amount to pay now ({unit})
             <input value={amountText} onChange={(e) => setAmountText(e.target.value)} inputMode="decimal" className="num" aria-invalid={!!amountError} />
           </label>
           {canNow < left && canNow > 0n && (
-            <p className="muted small">This hub sends at most {plainCkb(canNow.toString())} CKB for this share right now, so pay it in parts.</p>
+            <p className="muted small">This hub sends at most {plainAmount(canNow.toString(), asset)} {unit} for this share right now, so pay it in parts.</p>
           )}
           {canNow === 0n && <p className="error" role="alert">This hub has reached its payment limit for today. Try again tomorrow.</p>}
           {amountError && canNow > 0n && <p className="error small" role="alert">{amountError}</p>}
-          <button className="btn primary wide" onClick={pay} disabled={!!amountError || canNow === 0n}>Pay {shown} CKB</button>
+          <button className="btn primary wide" onClick={pay} disabled={!!amountError || canNow === 0n}>Pay {shown} {unit}</button>
         </>
       )}
 
@@ -770,14 +780,14 @@ function PayPanel({ tripId, view, obligation, creditor, next, nextName, onNext, 
 
       {stage === "done" && (
         <p className="settled center">
-          Paid. {payment?.feeMinor && payment.feeMinor !== "0" ? `Routing fee ${formatMinor(payment.feeMinor)} CKB.` : "No routing fee."}{" "}
+          Paid. {payment?.feeMinor && payment.feeMinor !== "0" ? `Routing fee ${fullAmount(payment.feeMinor, asset)} ${unit}.` : "No routing fee."}{" "}
           {payment?.paymentHash && <Link to={`/proof/${payment.paymentHash}`}>See the payment proof</Link>}
         </p>
       )}
-      {stage === "done" && restLeft > 0n && <p className="muted small center">{plainCkb(restLeft.toString())} CKB is still left on this share.</p>}
+      {stage === "done" && restLeft > 0n && <p className="muted small center">{plainAmount(restLeft.toString(), asset)} {unit} is still left on this share.</p>}
       {stage === "done" && next && (
         <button className="btn primary wide" onClick={() => onNext(next)}>
-          Next: pay {nextName(next)} {plainCkb(leftOf(next).toString())} CKB
+          Next: pay {nextName(next)} {plainAmount(leftOf(next).toString(), asset)} {unit}
         </button>
       )}
       {stage === "failed" && <ErrorLine error={error ?? "The payment didn't go through."} />}
@@ -880,6 +890,8 @@ function NodeForm({ busy, value, onValue, onSave, onCancel }: { busy: boolean; v
 const rpcCall = (method: string, params: Record<string, unknown>) => JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [params] });
 
 function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { tripId: string; view: TripView; obligation: Obligation; nameOf: (id: string) => string; onChange: () => void; onClose: () => void }) {
+  const asset = view.trip.asset;
+  const unit = unitOf(asset);
   const [invoice, setInvoice] = useState("");
   const [partText, setPartText] = useState("");
   const [secret, setSecret] = useState("");
@@ -911,8 +923,8 @@ function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { 
   let partError: string | null = null;
   if (partText.trim()) {
     try {
-      const v = BigInt(parseDisplayAmount(partText));
-      if (v === 0n || v > BigInt(owed)) partError = `Ask for between 0.00000001 and ${formatMinor(owed)} CKB.`;
+      const v = BigInt(parseDisplayAmount(partText, decimalsOf(asset)));
+      if (v === 0n || v > BigInt(owed)) partError = `Ask for between ${fullAmount("1", asset)} and ${fullAmount(owed, asset)} ${unit}.`;
       else askFor = v.toString();
     } catch (e) {
       partError = errMsg(e);
@@ -926,7 +938,7 @@ function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { 
     <Sheet label={meDebtor ? `Pay ${creditor}` : `${debtor} owes you`} onClose={onClose}>
         <div className={`pay-card ${payment?.status === "succeeded" ? "ok" : ""}`}>
           <span className="eyebrow">Node to node · CKB testnet</span>
-          <b className="num big">{formatMinor(shownAmount)} CKB</b>
+          <b className="num big">{fullAmount(shownAmount, asset)} {unit}</b>
           <span className="muted small">{shownAmount} shannons. {meCreditor ? "You're paid on your own Fiber node" : `${creditor} is paid on their own Fiber node`}; Evenlane never holds the money.</span>
         </div>
 
@@ -939,8 +951,8 @@ function DirectPanel({ tripId, view, obligation, nameOf, onChange, onClose }: { 
             <form className="direct-step" onSubmit={(e: FormEvent) => { e.preventDefault(); run(() => api.postInvoice(tripId, ob.id, invoice.trim())); }}>
               <h3>1. Create an invoice on your node</h3>
               <label>
-                <span>Ask for (CKB)<span className="hint">all {plainCkb(owed)} by default, or part of it</span></span>
-                <input value={partText} onChange={(e) => setPartText(e.target.value)} placeholder={formatMinor(owed)} inputMode="decimal" className="num" />
+                <span>Ask for ({unit})<span className="hint">all {plainAmount(owed, asset)} by default, or part of it</span></span>
+                <input value={partText} onChange={(e) => setPartText(e.target.value)} placeholder={fullAmount(owed, asset)} inputMode="decimal" className="num" />
               </label>
               {partError && <p className="error small">{partError}</p>}
               <p className="muted small">{askFor} shannons, on testnet (Fibt). For example, send this to your node's RPC:</p>

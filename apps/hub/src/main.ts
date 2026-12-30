@@ -2,6 +2,8 @@ import { fiberPortFromEnv, LiveFiberPort } from "@evenlane/fiber-port";
 import { buildApp } from "./app.ts";
 import { makeAlert, type Alerter } from "./alerts.ts";
 import { Store } from "./store.ts";
+import { TokenConfigSchema, type TokenConfig } from "@evenlane/shared";
+import { z } from "zod";
 
 const env = process.env;
 // Postgres when DATABASE_URL is set (several hub instances can share it), else one SQLite file.
@@ -79,6 +81,23 @@ function minorFromEnv(name: string, def: bigint): bigint | undefined {
 }
 
 const network = env.EVENLANE_NETWORK || "testnet";
+
+// EVENLANE_TOKENS: a JSON list of tokens (stablecoins) tabs may settle in besides CKB. Each must also
+// be on the Fiber nodes' udt_whitelist, with a channel funded in it. A bad list is ignored, loudly.
+function tokensFromEnv(raw: string | undefined): TokenConfig[] {
+  if (!raw?.trim()) return [];
+  try {
+    const list = z.array(TokenConfigSchema).max(10).parse(JSON.parse(raw));
+    const names = new Set(list.map((t) => t.name.toLowerCase()));
+    if (names.size !== list.length || names.has("ckb")) throw new Error("token names must be unique and not CKB");
+    return list;
+  } catch (e) {
+    console.error(`[config] EVENLANE_TOKENS is not a valid token list (${(e as Error).message.slice(0, 200)}); tabs settle in CKB only`);
+    return [];
+  }
+}
+const tokens = tokensFromEnv(env.EVENLANE_TOKENS);
+if (tokens.length) console.log(`[config] tokens offered: ${tokens.map((t) => t.name).join(", ")}`);
 const hubTabs = network !== "mainnet" && env.EVENLANE_HUB_TABS !== "0";
 if (network === "mainnet" && env.EVENLANE_HUB_TABS === "1") console.error("[config] EVENLANE_HUB_TABS=1 is ignored on mainnet: hub-node tabs are custodial and stay off");
 
@@ -103,6 +122,7 @@ const app = buildApp({
   network,
   // Hub-node tabs are custodial (the hub holds both nodes), so they never run on mainnet.
   hubTabs,
+  tokens,
   // Defaults keep a public demo from being drained: 500 CKB a day in all, 60 CKB a day per tab,
   // 20 payments an hour per client.
   dailyBudgetMinor: minorFromEnv("EVENLANE_DAILY_BUDGET_MINOR", 50_000_000_000n),
@@ -136,7 +156,7 @@ app.log.info(`Evenlane hub on :${portNum}, FIBER_MODE=${port.mode}${paymentsFroz
 // Background jobs (sweeper, rebalancer) run on one instance at a time: the one holding the leader lock.
 // With SQLite there is only one instance, which always leads. Another instance takes over within a
 // sweep interval of the leader going away.
-let leading = false;
+let leading: boolean | null = null;
 const lead = async (): Promise<boolean> => {
   const now = await store.isLeader().catch(() => false);
   if (now !== leading) app.log.info(now ? "leader: this instance runs the background jobs" : "follower: another instance runs the background jobs");

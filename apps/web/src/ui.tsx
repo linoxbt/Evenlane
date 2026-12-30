@@ -9,6 +9,24 @@ export type Health = { fiberMode: "live"; network: string; settlement?: "organiz
 export const ckb = (minor: string) => `${formatMinor(minor)} CKB`;
 /** 2000000000 -> "20", 550000000 -> "5.5": for amounts people type or read in a sentence. */
 export const plainCkb = (minor: string) => formatMinor(minor).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+
+// A tab settles in CKB or in a token (a stablecoin). These name and format amounts in the tab's own unit.
+type AssetLike = { kind: "ckb" } | { kind: "udt"; name: string; displayDecimals: number } | null | undefined;
+/** "CKB", or the token's name. */
+export const unitOf = (asset: AssetLike) => (asset && asset.kind === "udt" ? asset.name : "CKB");
+export const decimalsOf = (asset: AssetLike) => (asset && asset.kind === "udt" ? asset.displayDecimals : 8);
+/** Every decimal place, e.g. "1.50000000". */
+export const fullAmount = (minor: string, asset: AssetLike) => formatMinor(minor, decimalsOf(asset));
+/** Trailing zeros dropped, e.g. "1.5". */
+export const plainAmount = (minor: string, asset: AssetLike) =>
+  fullAmount(minor, asset).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+/** Every decimal place and the unit: "1.50000000 tUSD". */
+export const amountWithUnit = (minor: string, asset: AssetLike) => `${fullAmount(minor, asset)} ${unitOf(asset)}`;
+/** "1.5 tUSD", "2.33333333 CKB". */
+export const money = (minor: string, asset: AssetLike) => `${plainAmount(minor, asset)} ${unitOf(asset)}`;
+/** The smallest step, as words: "shannon" for CKB, "0.00000001 tUSD" for a token. */
+export const smallestStep = (asset: AssetLike) =>
+  asset && asset.kind === "udt" ? `${(1 / 10 ** asset.displayDecimals).toFixed(asset.displayDecimals)} ${asset.name}` : "shannon";
 export const short = (s: string, head = 10, tail = 8) => (s.length > head + tail + 1 ? `${s.slice(0, head)}…${s.slice(-tail)}` : s);
 
 export const ICONS: Record<string, ReactNode> = {
@@ -108,14 +126,14 @@ export function Avatar({ name, id, size = "md" }: { name: string; id?: string; s
   );
 }
 
-/** Big balance figure: whole CKB large, the shannon digits smaller. */
-export function Amount({ minor, className = "" }: { minor: string; className?: string }) {
-  const [whole, frac] = formatMinor(minor).split(".");
+/** Big balance figure: whole units large, the smaller digits smaller. */
+export function Amount({ minor, asset, className = "" }: { minor: string; asset?: AssetLike; className?: string }) {
+  const [whole, frac] = fullAmount(minor, asset).split(".");
   return (
     <span className={`amount-fig ${className}`}>
       <span className="whole">{whole}</span>
       {frac && <span className="frac">.{frac}</span>}
-      <span className="unit">CKB</span>
+      <span className="unit">{unitOf(asset)}</span>
     </span>
   );
 }

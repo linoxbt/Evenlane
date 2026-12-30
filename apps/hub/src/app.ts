@@ -10,10 +10,10 @@ import { ulid } from "ulid";
 import { z, ZodError, type ZodType } from "zod";
 import {
   AddReceiptBody, CreateTripBody, DirectInvoiceBody, JoinTripBody, MAX_MEMBERS, MAX_RECEIPTS, PayBody, PaymentProofBody, SetFiberNodeBody,
-  settlementOf, type Asset, type Member, type PublicMember, type Receipt, type Trip, type TripView,
+  settlementOf, type Asset, type AssetOption, type Member, type TokenConfig, type PublicMember, type Receipt, type Trip, type TripView,
 } from "@evenlane/shared";
 import { LedgerError, issueObligations, routeThroughHub, netEdges, parseMinor, remaining, splitEqual, splitExact } from "@evenlane/ledger";
-import { FiberError, type FiberPort } from "@evenlane/fiber-port";
+import { FiberError, sameScript, type FiberPort } from "@evenlane/fiber-port";
 import { Store } from "./store.ts";
 import { HttpError, PaymentEngine, type PaymentOptions } from "./payments.ts";
 
@@ -56,6 +56,8 @@ export type AppOptions = PaymentOptions & {
    * main.ts turns them off on mainnet. Default true (the testnet demo).
    */
   hubTabs?: boolean;
+  /** Tokens (stablecoins) tabs may settle in, besides CKB. */
+  tokens?: TokenConfig[];
   /** The pay route answers within this long; the flow continues and the client polls. */
   payRespondWithinMs?: number;
   /** Bearer token for the operator routes under /api/ops (at least 32 characters). Off when unset. */
@@ -95,7 +97,7 @@ function proxyTrust(hops: number): false | ((addr: string, i: number) => boolean
 export function buildApp(opts: AppOptions): FastifyInstance & { payments: PaymentEngine } {
   const { store, port } = opts;
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: proxyTrust(opts.trustProxy ?? 0), bodyLimit: 64 * 1024 });
-  const payments = new PaymentEngine(store, port, app.log, opts);
+  const payments = new PaymentEngine(store, port, app.log, { udtCaps: tokenCaps(opts.tokens ?? []), ...opts });
   const payRespondWithinMs = opts.payRespondWithinMs ?? 20_000;
   const rate = opts.rateLimitPerMin ?? 0;
 
@@ -131,6 +133,12 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
   const payLimit = rate > 0 && payPerHour > 0 ? { config: { rateLimit: { max: payPerHour, timeWindow: "1 hour" } } } : strict;
   const settlement = opts.settlement ?? "any";
   const hubTabs = opts.hubTabs ?? true;
+  const tokens = opts.tokens ?? [];
+  const tokenByName = new Map(tokens.map((t) => [t.name.toLowerCase(), t]));
+  const assetOptions: AssetOption[] = [
+    { kind: "ckb", name: "CKB", displayDecimals: 8 },
+    ...tokens.map((t) => ({ kind: "udt" as const, name: t.name, displayDecimals: t.displayDecimals, ...(t.peg ? { peg: t.peg } : {}) })),
+  ];
 
   app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
@@ -228,7 +236,7 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
   // Registered as a plugin so helmet and the rate limiter (registered above) wrap every route.
   app.register(async (api) => {
 
-    api.get("/api/health", async () => ({ ok: true, fiberMode: port.mode, network: opts.network ?? "testnet", settlement, hubTabs }));
+    api.get("/api/health", async () => ({ ok: true, fiberMode: port.mode, network: opts.network ?? "testnet", settlement, hubTabs, assets: assetOptions }));
 
     // Public figures for the landing page. Cached briefly: every visitor polls it.
     let statsCache: { at: number; body: Promise<Awaited<ReturnType<Store["stats"]>>> } | null = null;
@@ -246,7 +254,14 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       if (body.settlement === "hub" && !hubTabs) {
         throw new HttpError(403, "HUB_TABS_OFF", "This hub only runs tabs where everyone uses their own Fiber node, so it never holds anyone's money. Start the tab with your own node.");
       }
-      const asset: Asset = { kind: "ckb", displayDecimals: 8, network: body.asset?.network ?? "testnet" };
+      let asset: Asset;
+      if (body.asset.kind === "udt") {
+        const t = tokenByName.get(body.asset.name.toLowerCase());
+        if (!t) throw new HttpError(400, "UNKNOWN_ASSET", `This hub doesn't offer ${body.asset.name}. It offers ${assetOptions.map((a) => a.name).join(", ")}.`);
+        asset = { kind: "udt", name: t.name, displayDecimals: t.displayDecimals, script: t.script };
+      } else {
+        asset = { kind: "ckb", displayDecimals: 8, network: body.asset.network };
+      }
       let joinCode = newJoinCode();
       while (await store.tripByJoinCode(joinCode)) joinCode = newJoinCode();
       const trip: Trip = { id: ulid(), name: body.name, asset, joinCode, createdAt: now(), settlement: body.settlement };
@@ -477,6 +492,20 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
       };
     });
 
+    /**
+     * Open a channel in a token the hub offers, from the paying node to the receiving node, so tabs in
+     * that token can be paid. Funded from the paying node's own token balance. Safe to repeat.
+     */
+    const TokenChannel = z.object({ name: z.string().min(1).max(16), fundingMinor: z.string().regex(/^[1-9][0-9]{0,30}$/) });
+    api.post("/api/ops/token-channel", async (req) => {
+      authOps(req);
+      const b = parse(TokenChannel, req.body);
+      const t = tokenByName.get(b.name.toLowerCase());
+      if (!t) throw new HttpError(400, "UNKNOWN_ASSET", `This hub doesn't offer ${b.name}.`);
+      if (!port.openTokenChannel) throw new HttpError(501, "NOT_SUPPORTED", "These Fiber nodes can't open token channels.");
+      return { token: t.name, ...(await port.openTokenChannel({ script: t.script, fundingMinor: b.fundingMinor })) };
+    });
+
     /** Sends one test message to the alert channel and says whether it arrived. */
     api.post("/api/ops/alert-test", async (req) => {
       authOps(req);
@@ -562,6 +591,15 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
   }
 
   return Object.assign(app, { payments });
+}
+
+/** Per-token caps for hub-node tabs, from the operator's token list (base units; unset = no cap). */
+function tokenCaps(tokens: TokenConfig[]): NonNullable<PaymentOptions["udtCaps"]> {
+  const big = (v?: string) => (v && v !== "0" ? BigInt(v) : undefined);
+  return (asset) => {
+    const t = tokens.find((x) => sameScript(x.script, asset.script));
+    return t ? { maxPayment: big(t.maxPaymentMinor), daily: big(t.dailyMinor), tripDaily: big(t.tabDailyMinor) } : undefined;
+  };
 }
 
 /** §8: settle or fail payments left pending (e.g. after a crash), outside a running hub (tests). */

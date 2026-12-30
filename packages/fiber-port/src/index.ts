@@ -33,6 +33,24 @@ export type ParsedInvoice = {
 
 export type UdtScript = { codeHash: string; hashType: "type" | "data" | "data1" | "data2"; args: string };
 
+/** Two token scripts are the same token (null = CKB). */
+export function sameScript(a: { codeHash: string; hashType: string; args: string } | null | undefined, b: { codeHash: string; hashType: string; args: string } | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return a.codeHash.toLowerCase() === b.codeHash.toLowerCase() && a.hashType === b.hashType && a.args.toLowerCase() === b.args.toLowerCase();
+}
+
+/** A script as the node's RPC takes it. */
+export function toRpcScript(s: { codeHash: string; hashType: string; args: string }) {
+  return { code_hash: s.codeHash, hash_type: s.hashType, args: s.args };
+}
+
+/** The token a channel (from list_channels) holds; null for CKB. */
+function channelUdt(c: any): UdtScript | null {
+  const s = c?.funding_udt_type_script;
+  if (!s || typeof s !== "object" || typeof s.code_hash !== "string") return null;
+  return { codeHash: s.code_hash, hashType: s.hash_type, args: s.args ?? "0x" };
+}
+
 /** Decode a molecule-serialized CKB Script (as in an invoice's udt_script attribute). Null if malformed. */
 export function decodeMoleculeScript(hex: string): UdtScript | null {
   const b = Buffer.from(hex.replace(/^0x/, ""), "hex");
@@ -116,7 +134,7 @@ export class FiberError extends Error {
 export interface FiberPort {
   mode: "live";
   /** Throws FiberError (notSent) MEMBER_NODE_UNBOUND / CHANNEL_NOT_READY / INSUFFICIENT_BALANCE / PAYMENT_TOO_LARGE. */
-  checkRoute(input: { debtorMemberId: string; creditorMemberId: string; amountMinor: string }): Promise<void>;
+  checkRoute(input: { debtorMemberId: string; creditorMemberId: string; amountMinor: string; asset?: Asset }): Promise<void>;
   createInvoice(input: { creditorMemberId: string; amountMinor: string; memo: string; asset: Asset }): Promise<{ invoiceAddress: string; paymentHash: string; payeePubkey?: string | null }>;
   /**
    * Throws only when nothing was sent (FiberError with notSent = true). Any outcome that may have
@@ -137,6 +155,8 @@ export interface FiberPort {
   parseInvoice?(invoiceAddress: string): Promise<ParsedInvoice>;
   /** What the hub's own nodes report about themselves and their channels (operator evidence). */
   report?(): Promise<NodeReport[]>;
+  /** Operator step: open a token channel between the hub's nodes (see LiveFiberPort). */
+  openTokenChannel?(input: { script: UdtScript; fundingMinor: string }): Promise<{ action: "opening" | "exists"; channelId: string; state?: string }>;
 }
 
 export type ChannelReport = {
@@ -148,6 +168,8 @@ export type ChannelReport = {
   /** Funding transaction on CKB (the first 32 bytes of channel_outpoint). */
   fundingTxHash: string | null;
   createdAt: string | null;
+  /** The token the channel holds; null for CKB. */
+  udtScript?: UdtScript | null;
 };
 export type NodeReport = { role: "payer" | "payee"; pubkey: string; version: string | null; chainHash: string | null; channels: ChannelReport[] };
 
@@ -243,6 +265,11 @@ export type LiveConfig = {
   autoRole?: (memberId: string) => "payer" | "payee" | undefined | Promise<"payer" | "payee" | undefined>;
   /** Largest single payment this hub will send, in minor units. */
   maxPaymentMinor?: bigint;
+  /**
+   * A token for the paying node that may also open channels (write("channels")). The hub's usual
+   * token can't; an operator sets this only while opening a token channel.
+   */
+  payerChannelBiscuit?: string;
   log?: (msg: string) => void;
 };
 
@@ -318,6 +345,7 @@ export class LiveFiberPort implements FiberPort {
           remoteMinor: BigInt(c.remote_balance ?? "0x0").toString(),
           fundingTxHash: typeof c.channel_outpoint === "string" && c.channel_outpoint.length >= 66 ? c.channel_outpoint.slice(0, 66) : null,
           createdAt: hexTime(c.created_at),
+          udtScript: channelUdt(c),
         })),
       });
     }
@@ -349,7 +377,8 @@ export class LiveFiberPort implements FiberPort {
     const payeeKey = await this.pubkey("payee");
     const payerKey = await this.pubkey("payer");
     const fromPayer = await rpc<any>(this.cfg.payer, "list_channels", { pubkey: payeeKey }, 10_000);
-    const ch = (fromPayer?.channels ?? []).find((c: any) => isChannelReady(c.state));
+    // CKB channels only: a token channel's balance is in token units, and rebalancing moves CKB.
+    const ch = (fromPayer?.channels ?? []).find((c: any) => isChannelReady(c.state) && channelUdt(c) === null);
     if (!ch) return { action: "none", reason: "no ready channel" };
     const local = BigInt(ch.local_balance ?? "0x0");
     const remote = BigInt(ch.remote_balance ?? "0x0");
@@ -363,7 +392,7 @@ export class LiveFiberPort implements FiberPort {
     // The sender's own view of what it can send (excludes its reserve and in-flight TLCs).
     const [sender, receiver, receiverKey] = direction === "toPayer" ? [this.cfg.payee, this.cfg.payer, payerKey] : [this.cfg.payer, this.cfg.payee, payeeKey];
     const fromSender = direction === "toPayer" ? await rpc<any>(sender, "list_channels", { pubkey: receiverKey }, 10_000) : fromPayer;
-    const sch = (fromSender?.channels ?? []).find((c: any) => c.channel_id === ch.channel_id) ?? (fromSender?.channels ?? [])[0];
+    const sch = (fromSender?.channels ?? []).find((c: any) => c.channel_id === ch.channel_id) ?? (fromSender?.channels ?? []).find((c: any) => isChannelReady(c.state) && channelUdt(c) === null);
     const spendable = sch ? BigInt(sch.local_balance ?? "0x0") - BigInt(sch.offered_tlc_balance ?? "0x0") : 0n;
     let amount = total / 2n - (direction === "toPayer" ? local : remote);
     if (amount > maxMove) amount = maxMove;
@@ -388,18 +417,48 @@ export class LiveFiberPort implements FiberPort {
     return { action: status === "Success" ? "moved" : status === "Failed" ? "failed" : "pending", direction, amountMinor: amount.toString(), paymentHash: hash, ...base };
   }
 
-  async checkRoute(input: { debtorMemberId: string; creditorMemberId: string; amountMinor: string }): Promise<void> {
+  /**
+   * Operator step: open a channel in a token (stablecoin) from the paying node to the receiving node,
+   * funded with `fundingMinor` of the token from the paying node's own token cells. Both nodes must list
+   * the token on their udt_whitelist. Does nothing if such a channel is already open or opening.
+   */
+  async openTokenChannel(input: { script: UdtScript; fundingMinor: string }): Promise<{ action: "opening" | "exists"; channelId: string; state?: string }> {
+    const peer = await this.pubkey("payee");
+    const list = await rpc<any>(this.cfg.payer, "list_channels", { pubkey: peer, include_closed: false }, 10_000);
+    const open = (list?.channels ?? []).find((c: any) => sameScript(channelUdt(c), input.script) && !/closed/i.test(stateName(c.state)));
+    if (open) return { action: "exists", channelId: String(open.channel_id), state: stateName(open.state) };
+    if (!this.cfg.payerChannelBiscuit && this.cfg.payer.biscuit) {
+      throw new FiberError("NOT_ALLOWED", "Opening a channel needs EVENLANE_PAYER_CHANNEL_BISCUIT (a node token with write(\"channels\")) on the hub.", 403, { notSent: true });
+    }
+    const r = await rpc<any>(
+      { url: this.cfg.payer.url, biscuit: this.cfg.payerChannelBiscuit ?? this.cfg.payer.biscuit },
+      "open_channel",
+      { pubkey: peer, funding_amount: minorToHex(input.fundingMinor), public: true, funding_udt_type_script: toRpcScript(input.script) },
+      60_000,
+    );
+    const id = String(r?.temporary_channel_id ?? "");
+    if (!id) throw new FiberError("NODE_BAD_RESPONSE", "open_channel returned no channel id.");
+    this.log(`open_channel in token ${input.script.args.slice(0, 10)}… funding ${input.fundingMinor}: ${id}`);
+    return { action: "opening", channelId: id };
+  }
+
+  async checkRoute(input: { debtorMemberId: string; creditorMemberId: string; amountMinor: string; asset?: Asset }): Promise<void> {
     const amount = BigInt(input.amountMinor);
+    const udt = input.asset?.kind === "udt" ? input.asset : null;
+    // The hub's CKB cap is in shannons; a token tab's cap is set per token and checked by the hub.
     const cap = this.maxPaymentMinor;
-    if (amount > cap) throw new FiberError("PAYMENT_TOO_LARGE", `Payment ${amount} is above the hub cap ${cap}.`, 422, { notSent: true });
+    if (!udt && amount > cap) throw new FiberError("PAYMENT_TOO_LARGE", `Payment ${amount} is above the hub cap ${cap}.`, 422, { notSent: true });
     const debtor = await this.nodeFor(input.debtorMemberId);
     const creditor = await this.nodeFor(input.creditorMemberId);
     if (debtor.role === creditor.role) throw new FiberError("SAME_NODE", "Debtor and creditor are bound to the same node.", 409, { notSent: true });
     const peer = await this.pubkey(creditor.role);
     // Short timeout: this runs while the person waits for the Pay button to answer.
     const res = await rpc<any>(debtor.node, "list_channels", { pubkey: peer }, 10_000);
-    const ready = (res?.channels ?? []).filter((c: any) => isChannelReady(c.state));
-    if (!ready.length) throw new FiberError("CHANNEL_NOT_READY", "No ready Fiber channel between these two nodes yet.", 409, { notSent: true });
+    // Only channels that hold this tab's asset can carry its payments (CKB channels have no token).
+    const ready = (res?.channels ?? []).filter((c: any) => isChannelReady(c.state) && sameScript(channelUdt(c), udt?.script ?? null));
+    if (!ready.length) {
+      throw new FiberError("CHANNEL_NOT_READY", udt ? `No ready ${udt.name} channel between these two nodes yet.` : "No ready Fiber channel between these two nodes yet.", 409, { notSent: true });
+    }
     // local_balance excludes the channel reserve; subtract what is already offered in flight.
     const spendable = (c: any) => {
       try {
@@ -424,8 +483,9 @@ export class LiveFiberPort implements FiberPort {
       expiry: INVOICE_EXPIRY_1H,
       hash_algorithm: "sha256",
     };
-    // Only CKB is accepted by the API; refuse anything else rather than invoice the wrong asset.
-    if (input.asset.kind !== "ckb") throw new FiberError("INVOICE_FAILED", "Only CKB invoices are supported.", 422, { notSent: true });
+    // A token invoice names the token's type script; the payer's node can only pay it over a channel
+    // that holds that token.
+    if (input.asset.kind === "udt") base.udt_type_script = toRpcScript(input.asset.script);
     const call = (field: string) => rpc<any>(node, "new_invoice", { ...base, [field]: FINAL_EXPIRY_DELTA_16H });
     const asInvoiceError = (e: unknown) =>
       new FiberError("INVOICE_FAILED", `new_invoice failed: ${(e as Error).message}`, e instanceof FiberError ? e.httpStatus : 502, { notSent: true });
@@ -466,6 +526,9 @@ export class LiveFiberPort implements FiberPort {
     const amount = inv?.amount ? hexToMinor(inv.amount) : null;
     if (amount !== input.amountMinor) throw new FiberError("AMOUNT_MISMATCH", `Invoice amount ${amount} does not match obligation ${input.amountMinor}.`, 422, { notSent: true });
     if (inv?.currency && inv.currency !== currencyFor(input.asset)) throw new FiberError("CURRENCY_MISMATCH", `Invoice currency ${inv.currency} does not match this trip.`, 422, { notSent: true });
+    if (!sameScript(toParsed(inv).udtScript, input.asset.kind === "udt" ? input.asset.script : null)) {
+      throw new FiberError("ASSET_MISMATCH", "The invoice is for a different token than this tab.", 422, { notSent: true });
+    }
     const hash: string | undefined = inv?.data?.payment_hash?.toLowerCase();
 
     let res: any;
@@ -570,5 +633,6 @@ export function fiberPortFromEnv(env = process.env, opts: { autoRole?: LiveConfi
     memberRoles: () => new Map([...fromEnv, ...fileMap()]),
     autoRole: opts.autoRole,
     maxPaymentMinor: max && BigInt(max) > 0n ? BigInt(max) : undefined,
+    payerChannelBiscuit: env.EVENLANE_PAYER_CHANNEL_BISCUIT?.trim() || undefined,
   });
 }

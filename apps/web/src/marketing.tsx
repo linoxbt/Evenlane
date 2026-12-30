@@ -372,7 +372,7 @@ export function RecentPayments({ limit = 20 }: { limit?: number }) {
           <span className="pay-ico"><Icon name="check" size={14} /></span>
           {p.paymentHash ? <Link to={`/proof/${p.paymentHash}`} className="pay-hash-link"><code title={p.paymentHash}>{p.paymentHash}</code></Link> : <code>payment</code>}
           <span className="pay-meta">{ago(p.at)}{p.feeMinor === "0" ? " · no fee" : ""}</span>
-          <b>+{formatMinor(p.amountMinor)} CKB</b>
+          <b>+{formatMinor(p.amountMinor)} {p.unit ?? "CKB"}</b>
         </li>
       ))}
     </ul>

@@ -168,10 +168,37 @@ export const CreateTripBody = z.object({
   settlement: z.enum(["hub", "own"]).default("hub"),
   /** Own-node tabs: the creator's node public key (can be added later). */
   fiberPubkey: FiberPubkeySchema.optional(),
+  /** CKB, or a token the hub offers (by name, as /api/health lists it). */
   asset: z
-    .object({ kind: z.literal("ckb"), network: z.literal("testnet") })
+    .discriminatedUnion("kind", [
+      z.object({ kind: z.literal("ckb"), network: z.literal("testnet") }),
+      z.object({ kind: z.literal("udt"), name: z.string().trim().min(1).max(16) }),
+    ])
     .default({ kind: "ckb", network: "testnet" }),
 });
+
+/**
+ * A token the hub offers for tabs (a stablecoin such as RUSD on mainnet, or the testnet test dollar).
+ * Set by the operator in EVENLANE_TOKENS; caps are in the token's base units.
+ */
+export const TokenConfigSchema = z.object({
+  name: z.string().min(1).max(16),
+  displayDecimals: z.number().int().min(0).max(18),
+  /** Pegged to a currency, e.g. "USD": shown so people know the value holds still. */
+  peg: z.string().min(1).max(8).optional(),
+  script: z.object({
+    codeHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+    hashType: z.enum(["type", "data", "data1"]),
+    args: z.string().regex(/^0x[0-9a-fA-F]*$/),
+  }),
+  maxPaymentMinor: z.string().regex(/^[0-9]+$/).optional(),
+  dailyMinor: z.string().regex(/^[0-9]+$/).optional(),
+  tabDailyMinor: z.string().regex(/^[0-9]+$/).optional(),
+});
+export type TokenConfig = z.infer<typeof TokenConfigSchema>;
+
+/** What /api/health lists for the "pay in" choice when starting a tab. */
+export type AssetOption = { kind: "ckb" | "udt"; name: string; displayDecimals: number; peg?: string };
 
 export const JoinTripBody = z.object({
   joinCode: z.string().trim().min(4).max(32),

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { Settlement } from "@evenlane/shared";
+import type { AssetOption, Settlement } from "@evenlane/shared";
 import { api } from "../api.ts";
 import { ErrorLine, Icon, cleanNodeKey, errMsg, isNodeKey, usePageTitle } from "../ui.tsx";
 
@@ -16,14 +16,19 @@ export default function NewTab() {
   const [error, setError] = useState<string | null>(null);
   // A hub that holds no money (mainnet, or EVENLANE_HUB_TABS=0) offers own-node tabs only.
   const [hubTabs, setHubTabs] = useState(true);
+  // What the tab settles in: CKB, or a stablecoin the hub offers (its value doesn't move with CKB's price).
+  const [assets, setAssets] = useState<AssetOption[]>([]);
+  const [assetName, setAssetName] = useState("CKB");
   useEffect(() => {
     api.health().then((h) => {
       if (h?.hubTabs === false) {
         setHubTabs(false);
         setSettlement("own");
       }
+      setAssets(h?.assets ?? []);
     }).catch(() => undefined);
   }, []);
+  const chosen = assets.find((a) => a.name === assetName);
 
   async function create(e: FormEvent) {
     e.preventDefault();
@@ -34,7 +39,8 @@ export default function NewTab() {
     setBusy(true);
     setError(null);
     try {
-      const r = await api.createTrip(tripName.trim(), name.trim(), settlement, settlement === "own" && nodeKey.trim() ? cleanNodeKey(nodeKey) : undefined);
+      const asset = chosen && chosen.kind === "udt" ? { kind: "udt" as const, name: chosen.name } : { kind: "ckb" as const };
+      const r = await api.createTrip(tripName.trim(), name.trim(), settlement, settlement === "own" && nodeKey.trim() ? cleanNodeKey(nodeKey) : undefined, asset);
       nav(`/t/${r.trip.id}`);
     } catch (err) {
       setError(errMsg(err));
@@ -57,6 +63,24 @@ export default function NewTab() {
           Your name
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada" required maxLength={40} autoComplete="given-name" />
         </label>
+        {assets.length > 1 && (
+          <fieldset className="choice">
+            <legend>Settle in</legend>
+            {assets.map((a) => (
+              <label key={a.name} className={`choice-opt ${assetName === a.name ? "on" : ""}`}>
+                <input type="radio" name="asset" value={a.name} checked={assetName === a.name} onChange={() => setAssetName(a.name)} />
+                <span>
+                  <b>{a.kind === "ckb" ? "CKB" : `${a.name}${a.peg ? `, a ${a.peg} stablecoin` : ""}`}</b>
+                  <span className="small muted">
+                    {a.kind === "ckb"
+                      ? "Shares are in CKB, whose price moves: a share worth $10 today may be worth more or less when it's paid."
+                      : `Shares keep their value${a.peg ? ` in ${a.peg}` : ""} until they're paid. Payments go over a ${a.name} Fiber channel.`}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
         <fieldset className="choice">
           <legend>How will people pay?</legend>
           {hubTabs && <label className={`choice-opt ${settlement === "hub" ? "on" : ""}`}>
