@@ -177,7 +177,7 @@ flowchart LR
   end
   WEB["Web app<br/>Netlify · React"]
   HUB["Hub<br/>Railway · Fastify<br/>ledger · payment engine · alerts"]
-  DB[("SQLite<br/>append-only event log<br/>+ projection")]
+  DB[("Postgres (or SQLite)<br/>append-only event log<br/>+ projection")]
   subgraph NODES["fiber-nodes service (Railway)"]
     NA["fnn a<br/>paying node"]
     NB["fnn b<br/>receiving node"]
@@ -386,7 +386,12 @@ All settings are environment variables; [.env.example](.env.example) lists every
 | `EVENLANE_RAILWAY_WEBHOOK_TOKEN` | secret path segment for Railway's deploy-failure webhook |
 | `EVENLANE_OPS_TOKEN` | bearer token (32+ characters) for the `/api/ops` routes |
 | `EVENLANE_ROLE` | `nodes`: run only the two fnn nodes (the separate nodes service) |
-| `DATABASE_PATH`, `WEB_DIST`, `CORS_ORIGINS` | database file, built web app, allowed browser origins |
+| `DATABASE_URL` | Postgres for the hub; lets several hub instances share one database (hosted: 2 replicas) |
+| `EVENLANE_MIGRATE_FROM_SQLITE` | `1`: on boot, copy the SQLite file at `DATABASE_PATH` into an empty Postgres, then check the copy |
+| `EVENLANE_TOKENS` | stablecoins tabs can settle in (JSON: name, decimals, peg, type script, caps); unset = CKB only |
+| `EVENLANE_NODE_UDTS` | nodes service: tokens added to both nodes' `udt_whitelist` at boot |
+| `EVENLANE_PAYER_CHANNEL_BISCUIT` | a node token that may open channels; set only while opening a token channel |
+| `DATABASE_PATH`, `WEB_DIST`, `CORS_ORIGINS` | SQLite file (when `DATABASE_URL` is unset), built web app, allowed browser origins |
 
 The Slack alerts app (`evenlane-slack` service) takes `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `ALERT_TOKEN`
 (the same value as the hub's `EVENLANE_ALERT_WEBHOOK_TOKEN`) and `ALERT_CHANNEL`; see
@@ -464,6 +469,8 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 | Alerts | Verified (Slack app, Slack and Discord webhooks, retries, direct-to-Slack fallback, watchdog, node log watcher, Railway webhook, token checks, hourly limit across restarts) | Verified on 30 Dec: the hub's test alert and Railway's test deploy-failure event were posted by the deployed bot in Slack; node log lines pass through the watcher after a restart. No real alert has fired (nothing has been stuck) |
 | Rebalancing (both directions) | Verified with the fake port | Verified: moved 500 CKB toward the receiving node on 30 Dec; runs every 10 minutes |
 | Node move and backups | Verified (move, checksum, S3 signing) | Verified: moved once; every restart uploads an encrypted backup; the restore drill passed on the 30 Dec backup |
+| Postgres store, several hub instances | Verified on Postgres in CI: one payment and one refusal when two instances pay the same share at once; leader failover; SQLite copy check | Verified: 270 events copied from SQLite with identical totals; 2 hub replicas serve traffic; payments pass on both |
+| Stablecoin tabs (token channels) | Verified: token invoices, token-only routing, wrong-token invoices refused, caps per token | tUSD minted on testnet (`0x1112a12f…`), nodes list it. No tUSD channel or payment yet |
 | Mainnet | Verified: hub-node tabs refused | Not run. Only own-node tabs would run there |
 
 ## Hackathon requirements

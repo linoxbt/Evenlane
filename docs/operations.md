@@ -225,3 +225,35 @@ The hub posts alerts on its own through a Slack incoming webhook. Set it up once
    `{"configured":true,"delivered":true,"status":200}` means the test message is in the channel.
 
 Discord works the same way: a channel's **Integrations → Webhooks → New Webhook** URL in the same variable.
+
+## Postgres and hub replicas
+
+The hosted hub stores its log in Railway Postgres (`DATABASE_URL=${{Postgres.DATABASE_URL}}`) and runs
+2 replicas. One replica holds a Postgres advisory lock and runs the sweeper and rebalancer; if it stops,
+another takes over within a sweep interval. A unique index allows one pending payment per share across
+all replicas.
+
+- **Per replica:** request rate limits and payments per hour are counted by each replica, so the real
+  limit is that many times the setting. The daily budgets are read from the database, but two replicas
+  checking at the same moment can both pass, so a budget can be exceeded by one payment.
+- **Moving from SQLite (done once):** set `DATABASE_URL` and `EVENLANE_MIGRATE_FROM_SQLITE=1`, keep the
+  SQLite volume attached, deploy one replica. The log shows `copied N events … and checked the result`.
+  A second boot copies nothing, because the target is no longer empty. Then detach the volume (replicas
+  can't use volumes) and raise the replica count. `scripts/migrate-to-postgres.ts` does the same by hand.
+- **Rolling back:** set replicas to 1, reattach the `evenlane-data` volume, unset `DATABASE_URL`. The
+  SQLite file holds the log up to the move; events after it are only in Postgres.
+
+## Stablecoin tabs
+
+1. **Nodes:** set `EVENLANE_NODE_UDTS` on the nodes service to fnn's `udt_whitelist` entries (name,
+   type script, cell deps, auto-accept amount) and redeploy; the boot log shows `node-udts: … tUSD`.
+2. **Fund the paying node** with the token at its funding address (`nodes/a` address, not a member's).
+3. **Open the channel:** set `EVENLANE_PAYER_CHANNEL_BISCUIT` on the hub (a token with
+   `read("node")`, `read("channels")`, `write("channels")`), add the token to `EVENLANE_TOKENS`, then
+   `POST /api/ops/token-channel {"name":"tUSD","fundingMinor":"1000000000000"}`. Repeat the call until it
+   answers `exists` with state `ChannelReady`, then unset the channel token.
+4. Only then does the web app offer the token: `/api/health` lists it under `assets`.
+
+On testnet the token is tUSD (xUDT, args `0x278f92ec…e5da`, 8 decimals), minted by a key kept outside
+the repo. On mainnet use a real stablecoin such as RUSD with its mainnet script and cell deps.
+Rebalancing moves CKB channels only; a token channel drains one way until it is topped up or reopened.

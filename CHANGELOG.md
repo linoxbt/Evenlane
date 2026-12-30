@@ -2,6 +2,19 @@
 
 Dates are UTC. Evenlane runs on CKB testnet only.
 
+## 1.6.0 (30 December 2026)
+
+- **Stablecoin tabs.** A tab can settle in a token the hub offers (`EVENLANE_TOKENS`) instead of CKB,
+  whose price moves. Invoices carry the token's type script, payments use only channels in that token,
+  an invoice in the wrong token is refused before anything is sent, and each token has its own caps.
+  Amounts show in the tab's unit everywhere, including proofs and the landing page.
+- **Token channels.** The nodes service adds tokens to both nodes' `udt_whitelist` at boot
+  (`EVENLANE_NODE_UDTS`); `POST /api/ops/token-channel` opens one with a separate channel-only node token.
+  A testnet dollar, tUSD, was minted for this (`0x1112a12f…`); the live nodes now list it.
+- **Postgres and several hub instances.** With `DATABASE_URL` the hub stores its log in Postgres; writes
+  are serialized, one instance leads the sweeper and rebalancer, and a unique index stops two instances
+  paying the same share. The live hub moved from SQLite (270 events, totals identical) and runs 2 replicas.
+
 ## 1.5.0 (30 December 2026)
 
 - **Guests can owe guests in hosted tabs.** A debt between two guests is settled through the organizer
