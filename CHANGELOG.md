@@ -2,6 +2,15 @@
 
 Dates are UTC. Evenlane runs on CKB testnet only.
 
+## 1.3.0 (30 December 2026)
+
+- **Slack alerts app.** `integrations/slack` is a Bolt for JavaScript app ("Evenlane alerts") that runs
+  as its own Railway service. The hub posts each operator alert to it over Railway's private network with
+  a shared bearer token, and the bot posts it to the alerts channel. Delivery checked live with
+  `POST /api/ops/alert-test`.
+- The hub accepts plain-http alert targets only on `*.railway.internal`, and sends
+  `EVENLANE_ALERT_WEBHOOK_TOKEN` only to such generic targets, never to Slack or Discord webhooks.
+
 ## 1.2.0 (29 December 2026)
 
 - **Evidence in the repository.** `npm run evidence` writes `docs/testnet-evidence.md` from the live hub
