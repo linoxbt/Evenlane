@@ -166,7 +166,7 @@ export default function WalletPage() {
           <form
             onSubmit={(e: FormEvent) => {
               e.preventDefault();
-              if (fundMinor) void run("open", () => wallet.openChannel(fundMinor!), "Channel proposed. It is ready once its funding transaction confirms, usually within a minute or two.");
+              if (fundMinor) void run("open", () => wallet.openChannel(fundMinor!), "Evenlane's node took the channel. It is ready once its funding transaction confirms, usually within a minute or two.");
             }}
           >
             <p className="muted small">
@@ -177,7 +177,7 @@ export default function WalletPage() {
               <span>Your side (CKB)<span className="hint">at least {minCkb.toString()}</span></span>
               <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" className="num" />
             </label>
-            <button className="btn primary wide" disabled={!!busy || !canOpen}>{busy === "open" ? "Opening…" : "Open channel"}</button>
+            <button className="btn primary wide" disabled={!!busy || !canOpen}>{busy === "open" ? "Asking Evenlane's node…" : "Open channel"}</button>
             {onChain !== null && fundMinor !== null && onChain < fundMinor + 2n * CKB && <p className="muted small">Your address needs a little more CKB than the channel, for fees. Get testnet CKB first.</p>}
           </form>
         )}

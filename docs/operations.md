@@ -91,6 +91,12 @@ capacity, the other node pays an invoice made by the low node, moving funds back
 500 CKB per run, keeping 1 CKB margin). It logs `rebalance` with the direction and balances.
 `EVENLANE_REBALANCE=0` turns it off. First live move: 500 CKB payer to payee on 30 Dec, succeeded.
 
+Each run covers the CKB channel and then each token channel the hub offers (`EVENLANE_TOKENS`), each
+in its own units: a token invoice, paid over that token's channel, keeping one whole token as margin
+and moving nothing smaller than one token. There is no per-run cap for tokens. The log line names the
+currency (`currency: "tUSD"`), and a failed run alerts as `rebalance_failed` with the token's name.
+First live tUSD move: 4,988 tUSD payer to payee on 30 Dec (`0xbf364143…`), succeeded.
+
 ## Restore drill
 
 Check that a backup can really be restored, without starting a node:
@@ -256,4 +262,25 @@ all replicas.
 
 On testnet the token is tUSD (xUDT, args `0x278f92ec…e5da`, 8 decimals), minted by a key kept outside
 the repo. On mainnet use a real stablecoin such as RUSD with its mainnet script and cell deps.
-Rebalancing moves CKB channels only; a token channel drains one way until it is topped up or reopened.
+The rebalancer keeps the token channel usable both ways, as it does the CKB channel.
+
+## Browser wallets
+
+Browser wallets (`/wallet`) are Fiber nodes in people's browsers. They open CKB channels to node b,
+which is the only node with a public address.
+
+- **Nodes service:** `EVENLANE_PAYEE_PUBLIC_P2P=1` makes node b listen on all interfaces (port 8119;
+  fnn serves WebSocket on the same port). The Railway domain `fiber-nodes-production.up.railway.app`
+  forwards HTTPS to that port only, so wallets dial
+  `/dns4/fiber-nodes-production.up.railway.app/tcp/443/wss/p2p/<node b peer id>`. The RPC ports stay on
+  the private network. Unset the variable and remove the domain to close it again.
+- **Channels:** b accepts a wallet's channel of at least `EVENLANE_WALLET_CHANNEL_MIN_MINOR` (200 CKB)
+  and adds `EVENLANE_WALLET_CHANNEL_ADD_MINOR` (300 CKB) on its side, so wallets can be paid. That CKB
+  comes from b's on-chain balance (9,719 CKB on 30 Dec, so about 30 wallets); watch it, and refill b's
+  funding address from the faucet. A wallet that is never opened again leaves its channel open: close
+  it from b (`shutdown_channel`, or force-close after the wallet is gone) to get b's side back.
+- **Hub:** `EVENLANE_WALLET_PEER_ADDR` and `EVENLANE_WALLET_PEER_PUBKEY` tell wallets where to connect
+  (`/api/health` → `wallet`). The peer id is the base58 SHA-256 multihash of b's public key. The faucet
+  route claims 10,000 testnet CKB per call; `EVENLANE_WALLET_FAUCET=0` turns it off.
+- **Site:** `netlify.toml` makes the site cross-origin isolated (COOP/COEP) and its CSP lists the
+  testnet RPC and b's `wss://` address. A new peer address needs a CSP change and a web deploy.

@@ -334,8 +334,31 @@ Each page is its own module (`apps/web/src/pages/`) and its own bundle chunk, lo
 | `/join`, `/j/:code` | Join with a code, or from an invite link |
 | `/t/:tripId` | The tab: balances, receipts, shares, the pay sheet, payments |
 | `/proof/:hash` | Public proof of one payment, checked in the browser |
+| `/wallet` | Browser wallet: a Fiber node in the tab, its testnet CKB, its channel to Evenlane, backup |
 | `/app` | Your tabs on this device |
 | `/how-it-works`, `/fiber`, `/security`, `/network`, `/faq` | Information pages, in the menu |
+
+### Browser wallet
+
+Own-node tabs need a Fiber node per person. For people without one, `/wallet` runs a real Fiber node
+in the browser tab ([fiber-js](https://www.npmjs.com/package/@nervosnetwork/fiber-js), fnn compiled to
+WebAssembly):
+
+1. **Keys stay in the browser.** They are made in the tab and kept in its storage; the channel state
+   lives in its IndexedDB. A backup file restores the keys (and so the on-chain CKB), not open channels.
+2. **Testnet CKB.** The faucet doesn't take requests from browsers, so the hub claims it for the
+   wallet's address (`POST /api/wallet/faucet`): once a day per connection and per address, 30 an hour.
+3. **A channel to Evenlane.** The wallet dials the hub's receiving node over `wss://` (fnn serves
+   WebSocket on its P2P port, behind a public Railway domain) and opens a CKB channel of 200 CKB or
+   more; that node adds 300 CKB on its side so the wallet can be paid as well as pay.
+4. **In a tab.** "Use my browser wallet" makes it your node; "Ask … with my wallet" makes the invoice;
+   "Pay … from my wallet" pays it, Bao → hub node → Ada, and hands in the payment secret. The hub only
+   routes; it never holds the money, and the proof says `custody: member`.
+
+It runs while the site is open in one tab (a browser lock stops two tabs running one node). The
+Fiber node is a 16 MB chunk (7.4 MB compressed) loaded only by the wallet. The site is cross-origin
+isolated (COOP/COEP) for it, and its CSP allows only WebAssembly, the node's worker, the testnet RPC
+and the hub node's `wss://` address. Wallet channels are CKB only.
 
 The pay sheet, menu and dialogs trap focus and close with Escape; every page has its own title and
 heading; motion stops when the device asks for reduced motion.
@@ -380,7 +403,10 @@ All settings are environment variables; [.env.example](.env.example) lists every
 | `EVENLANE_DAILY_BUDGET_MINOR`, `EVENLANE_TAB_DAILY_CAP_MINOR` | most the hub sends per 24 h, in all (500 CKB) and per tab (60 CKB) |
 | `PAY_LIMIT_PER_HOUR`, `RATE_LIMIT_PER_MIN` | payments per hour and requests per minute per client |
 | `EVENLANE_PAYMENTS_FROZEN` | `1`: send nothing and pause the rebalancer (while restoring nodes) |
-| `EVENLANE_REBALANCE`, `EVENLANE_REBALANCE_EVERY_MS` | top up whichever node's side of the channel falls below 40% |
+| `EVENLANE_REBALANCE`, `EVENLANE_REBALANCE_EVERY_MS` | top up whichever node's side of a channel falls below 40%, for the CKB channel and each token channel |
+| `EVENLANE_WALLET_PEER_ADDR`, `EVENLANE_WALLET_PEER_PUBKEY` | hub: where browser wallets connect (node b's `wss://` multiaddr and key); unset = no wallets |
+| `EVENLANE_WALLET_FAUCET`, `EVENLANE_WALLET_FAUCET_PER_HOUR` | hub: `0` turns the testnet faucet route off; claims per hour across the hub (30) |
+| `EVENLANE_PAYEE_PUBLIC_P2P`, `EVENLANE_WALLET_CHANNEL_MIN_MINOR`, `EVENLANE_WALLET_CHANNEL_ADD_MINOR` | nodes: open node b's P2P port; least a wallet funds a channel with (200 CKB); what b adds (300 CKB) |
 | `EVENLANE_HUB_TABS` | `0`: own-node tabs only (always the case on mainnet) |
 | `EVENLANE_ALERT_WEBHOOK_URL`, `EVENLANE_ALERT_WEBHOOK_TOKEN` | where alerts go: the Evenlane Slack app on the private network (with its shared token, 32+ characters), or a Slack or Discord incoming webhook |
 | `EVENLANE_ALERT_SLACK_BOT_TOKEN`, `EVENLANE_ALERT_SLACK_CHANNEL` | fallback: post straight to Slack when the Slack app can't take an alert |
@@ -469,6 +495,7 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 | Proof page | Verified | Verified in a phone browser on the live site |
 | Alerts | Verified (Slack app, Slack and Discord webhooks, retries, direct-to-Slack fallback, watchdog, node log watcher, Railway webhook, token checks, hourly limit across restarts) | Verified on 30 Dec: the hub's test alert and Railway's test deploy-failure event were posted by the deployed bot in Slack; node log lines pass through the watcher after a restart. No real alert has fired (nothing has been stuck) |
 | Rebalancing (both directions) | Verified with the fake port | Verified: moved 500 CKB toward the receiving node on 30 Dec; runs every 10 minutes |
+| Rebalancing the tUSD channel | Verified: token invoice, token channel only, CKB channel untouched, one-token margin | Verified: moved 4,988 tUSD over the tUSD channel (`0xbf364143…`), leaving it at 5,000 / 5,000; the CKB channel was not touched |
 | Node move and backups | Verified (move, checksum, S3 signing) | Verified: moved once; every restart uploads an encrypted backup; the restore drill passed on the 30 Dec backup |
 | Postgres store, several hub instances | Verified on Postgres in CI: one payment and one refusal when two instances pay the same share at once; leader failover; SQLite copy check | Verified: 270 events copied from SQLite with identical totals; 2 hub replicas serve traffic; payments pass on both |
 | Stablecoin tabs (token channels) | Verified: token invoices, token-only routing, wrong-token invoices refused, caps per token | Verified: 10,000 tUSD channel opened (`0x9e3b798b…`); a 6 tUSD share paid over it in 2.4 s, no fee (`0x7b153e20…`); the channel moved 6 tUSD, the CKB channel nothing |

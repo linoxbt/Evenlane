@@ -20,6 +20,7 @@
     "evidence": "tsx scripts/evidence.ts",
     "live:api": "node scripts/live/api-check.mjs",
     "live:token": "node scripts/live/token-check.mjs",
+    "live:wallet": "node scripts/live/wallet-check.mjs",
     "live:phone": "node scripts/live/phone-check.mjs",
     "live:guests": "node scripts/live/guest-route-check.mjs",
     "live:own-nodes": "node scripts/live/own-node-check.mjs"

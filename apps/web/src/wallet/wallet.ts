@@ -242,9 +242,28 @@ class Wallet {
       if (peers.some((p: any) => String(p.pubkey).toLowerCase() === this.info!.peerPubkey)) break;
       await sleep(1000);
     }
-    const r = await this.cmd("open_channel", { pubkey: this.info.peerPubkey, funding_amount: "0x" + fundingMinor.toString(16), public: true });
+    // The hub's node funds its side of each wallet channel from its own CKB, one channel at a time:
+    // while it is funding another wallet's channel it can drop a new proposal without a word. So
+    // each proposal is followed until the hub's node takes it (the channel leaves negotiation), and
+    // made again, up to three times, if it vanishes.
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const before = new Set(((await this.cmd("list_channels", {}).catch(() => null))?.channels ?? []).map((c: any) => String(c.channel_id)));
+      const r = await this.cmd("open_channel", { pubkey: this.info.peerPubkey, funding_amount: "0x" + fundingMinor.toString(16), public: true });
+      for (let i = 0; i < 30; i++) {
+        await sleep(1000);
+        const list = (await this.cmd("list_channels", {}).catch(() => null))?.channels ?? [];
+        const taken = list.find(
+          (c: any) => !before.has(String(c.channel_id)) && String(c.pubkey ?? c.peer_pubkey ?? "").toLowerCase() === this.info!.peerPubkey && stateName(c.state) !== "NegotiatingFunding",
+        );
+        if (taken) {
+          await this.refresh();
+          return String(taken.channel_id ?? r?.temporary_channel_id ?? "");
+        }
+      }
+      if (attempt < 3) await sleep(15_000 * attempt);
+    }
     await this.refresh();
-    return String(r?.temporary_channel_id ?? "");
+    throw new Error("Evenlane's node didn't take the channel just now; it may be opening another wallet's. Try again in a minute.");
   }
 
   /** Close the channel cooperatively; its CKB returns to the wallet's address on chain. */

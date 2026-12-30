@@ -2,6 +2,18 @@
 
 Dates are UTC. Evenlane runs on CKB testnet only.
 
+## 1.7.0 (30 December 2026)
+
+- **Browser wallet.** `/wallet` runs a Fiber node in the browser tab (fiber-js): keys stay in the
+  browser, with backup and restore; the hub claims testnet CKB from the faucet for it; it opens a CKB
+  channel to the hub's receiving node over `wss://`. In own-node tabs it connects as your node, makes
+  the invoice for what you're owed, and pays a share and hands in the secret, so nobody needs to run
+  fnn. Checked live with two new wallets (`npm run live:wallet`).
+- **Token channels rebalance.** The rebalancer runs for each token channel as well as the CKB one, in
+  the token's units; it moved 4,988 tUSD live, leaving the tUSD channel at 5,000 / 5,000.
+- The receiving node takes peers from outside its container (`EVENLANE_PAYEE_PUBLIC_P2P`) and funds its
+  side of wallet channels (`EVENLANE_WALLET_CHANNEL_*`); the site is cross-origin isolated.
+
 ## 1.6.0 (30 December 2026)
 
 - **Stablecoin tabs.** A tab can settle in a token the hub offers (`EVENLANE_TOKENS`) instead of CKB,

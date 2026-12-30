@@ -80,6 +80,7 @@ export default function JoinLink() {
           <label>
             <span>Your node key<span className="hint">(optional now, needed to be paid)</span></span>
             <input value={nodeKey} onChange={(e) => setNodeKey(e.target.value)} placeholder="02… or 03… (66 characters)" className="mono" spellCheck={false} autoCapitalize="off" />
+            <span className="small muted">No Fiber node? Leave this empty and connect a <Link to="/wallet">browser wallet</Link> in the tab.</span>
           </label>
         )}
         <button className="btn primary" disabled={busy || !preview}>{busy ? "Joining…" : "Join tab"}</button>
