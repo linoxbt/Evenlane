@@ -137,9 +137,19 @@ Two copies of one node's channel state must never both run, so the state moves e
 
 | Service | How it deploys |
 | --- | --- |
-| `evenlane` (hub) | from `main` on Railway, when `apps/`, `packages/`, the Dockerfile, the lockfile or the start scripts change |
-| `evenlane-slack` | from `main` on Railway, when `integrations/slack/` changes |
+| `evenlane` (hub) | connected to `main` on Railway, with watch paths `apps/`, `packages/`, the Dockerfile, the lockfile and the start scripts |
+| `evenlane-slack` | connected to `main` on Railway, with watch path `integrations/slack/` |
 | `fiber-nodes` | pinned to a commit; move it by hand (`connect-service-source` with a commit) after a release, because each restart reloads channel state |
+
+
+Both Railway services are connected to `main`, but a push only deploys once Railway's autodeploy is on:
+in Railway, open each service → **Settings** → **Source** and click **Enable** next to automatic
+deployments, and make sure the Railway GitHub app has access to `linoxbt/evenlane` (GitHub →
+**Settings** → **Applications** → Railway → **Configure**). Until then, deploy with **Deploy Latest
+Commit** (Cmd/Ctrl + K) or a redeploy of the commit.
+
+| Service | How it deploys |
+| --- | --- |
 | Netlify (web app) | manual until the repository is linked: in Netlify, open the site → **Site configuration** → **Build & deploy** → **Link repository**, choose `linoxbt/evenlane` and branch `main`; the build command and publish directory come from `netlify.toml` |
 
 ## Sending alerts to Slack

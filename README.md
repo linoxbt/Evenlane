@@ -385,10 +385,10 @@ The Slack alerts app (`evenlane-slack` service) takes `SLACK_BOT_TOKEN`, `SLACK_
 
 - **Hosting.** Netlify serves the web app; Railway runs the hub, a separate `fiber-nodes` service (so
   deploying the hub never restarts the nodes) and the `evenlane-slack` alerts app. The image checks the fnn binary's SHA-256 before installing it.
-- **Deploys.** The hub and the Slack app redeploy from `main` when their files change. The nodes service
-  is pinned to a commit and moved by hand, because a restart restores channel state from its volume.
-  Netlify deploys are manual until the repository is linked in Netlify (see
-  [docs/operations.md](docs/operations.md#deploys)).
+- **Deploys.** The hub and the Slack app are connected to `main` with watch paths; pushes deploy them
+  once Railway's autodeploy is enabled in the dashboard. The nodes service is pinned to a commit and moved
+  by hand, because a restart reloads channel state. Netlify deploys are manual until the repository is
+  linked in Netlify. Steps: [docs/operations.md](docs/operations.md#deploys).
 - **Alerts.** A stuck payment (30 minutes unresolved), an overpayment, a late success, a failed rebalance,
   a Fiber node `ERROR` line and a failed or crashed Railway deploy are logged as `NEEDS OPERATOR` and sent
   to `EVENLANE_ALERT_WEBHOOK_URL`, at most once an hour each. Delivery is retried for about 45 minutes and
@@ -445,7 +445,7 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 | Never paying twice on an unclear outcome | Verified (audit #1 to #4, review H1) | Not provoked live; no payment has been unclear |
 | Own-node payments: invoice check, secret check | Verified | Verified with the hub's two nodes standing in for members' nodes (`0x0f3ca218…`); not yet with two independent people's nodes |
 | Proof page | Verified | Verified in a phone browser on the live site |
-| Alerts | Verified (Slack app over the private network, Slack and Discord webhooks; token checks; once an hour) | Delivery verified: the live hub's test alert was posted by the bot in Slack. No real alert has fired (nothing has been stuck) |
+| Alerts | Verified (Slack app, Slack and Discord webhooks, retries, direct-to-Slack fallback, watchdog, node log watcher, Railway webhook, token checks, hourly limit across restarts) | Verified on 30 Dec: the hub's test alert and Railway's test deploy-failure event were posted by the deployed bot in Slack; node log lines pass through the watcher after a restart. No real alert has fired (nothing has been stuck) |
 | Rebalancing | Verified with the fake port | Runs every 10 minutes; has not needed to move funds yet |
 | Node move and backups | Verified (move, checksum, S3 signing) | Verified: moved once; restarts on 29 Dec each uploaded an encrypted backup |
 | Mainnet | | Not run; hub-node tabs are custodial and not meant for real money |
