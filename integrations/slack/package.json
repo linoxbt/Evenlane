@@ -1,0 +1,39 @@
+{
+  "name": "evenlane-slack",
+  "version": "1.0.0",
+  "description": "Evenlane alerts: a Bolt for JavaScript Slack app that posts the hub's operator alerts to a channel",
+  "type": "module",
+  "main": "app.js",
+  "scripts": {
+    "dev": "node --watch app.js",
+    "lint": "npx @biomejs/biome check .",
+    "lint:fix": "npx @biomejs/biome check --write .",
+    "start": "node app.js",
+    "test": "node --test tests/**/*.spec.js"
+  },
+  "author": "linoxbt",
+  "license": "MIT",
+  "keywords": [
+    "slack",
+    "bolt",
+    "evenlane",
+    "alerts"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/linoxbt/evenlane.git",
+    "directory": "integrations/slack"
+  },
+  "dependencies": {
+    "@slack/bolt": "^5.2.1",
+    "dotenv": "~18.0.10"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@slack/cli-hooks": "^2.0.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "private": true
+}
