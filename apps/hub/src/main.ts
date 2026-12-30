@@ -185,18 +185,33 @@ timer.unref();
 let rebalanceTimer: NodeJS.Timeout | undefined;
 if (port instanceof LiveFiberPort && env.EVENLANE_REBALANCE !== "0" && !paymentsFrozen) {
   let running = false;
-  let first = true;
+  const reported = new Set<string>();
+  // CKB first, then each token the hub offers: each currency's channel is balanced on its own.
+  const currencies = [
+    { name: "CKB", udt: null, unitMinor: 100_000_000n },
+    ...tokens.map((t) => ({ name: t.name, udt: t.script, unitMinor: 10n ** BigInt(t.displayDecimals) })),
+  ];
   const rebalance = async () => {
     if (running || !(await lead())) return;
     running = true;
     try {
-      const r = await (port as LiveFiberPort).rebalance({ network: (env.EVENLANE_NETWORK as "testnet" | "mainnet") ?? "testnet" });
-      if (r.action !== "none" || first) app.log.info(r, "rebalance");
-      if (r.action === "failed") alertImpl?.("rebalance_failed", { reason: r.reason ?? "the node reported the move as failed", amountMinor: r.amountMinor });
-      first = false;
-    } catch (e) {
-      app.log.warn(e, "rebalance failed");
-      alertImpl?.("rebalance_failed", { reason: (e as Error).message });
+      for (const c of currencies) {
+        try {
+          const r = await (port as LiveFiberPort).rebalance({
+            network: (env.EVENLANE_NETWORK as "testnet" | "mainnet") ?? "testnet",
+            udt: c.udt,
+            unitMinor: c.unitMinor,
+          });
+          if (r.action !== "none" || !reported.has(c.name)) app.log.info({ ...r, currency: c.name }, "rebalance");
+          reported.add(c.name);
+          if (r.action === "failed") {
+            alertImpl?.("rebalance_failed", { reason: `${c.name}: ${r.reason ?? "the node reported the move as failed"}`, amountMinor: r.amountMinor });
+          }
+        } catch (e) {
+          app.log.warn({ err: e, currency: c.name }, "rebalance failed");
+          alertImpl?.("rebalance_failed", { reason: `${c.name}: ${(e as Error).message}` });
+        }
+      }
     } finally {
       running = false;
     }

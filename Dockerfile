@@ -38,7 +38,7 @@ COPY bin/fnn-v0.10.1-linux-x86_64.gz /tmp/fnn.gz
 # The committed fnn v0.10.1 binary, checked so a swapped file cannot be built in.
 RUN echo "c874b65573f09e3c62a42ce141651ea85ad2e4eda28056f80ee859d8a4cd1cbd  /tmp/fnn.gz" | sha256sum -c - \
  && gunzip -c /tmp/fnn.gz > /usr/local/bin/fnn && rm /tmp/fnn.gz && chmod 0755 /usr/local/bin/fnn && fnn --version
-COPY scripts/node-bundle.mjs scripts/fiber-transfer.mjs scripts/s3-put.mjs scripts/node-log-watch.mjs scripts/node-udts.mjs scripts/resolve-payment.ts scripts/migrate-to-postgres.ts scripts/
+COPY scripts/node-bundle.mjs scripts/fiber-transfer.mjs scripts/s3-put.mjs scripts/node-log-watch.mjs scripts/node-udts.mjs scripts/node-public.mjs scripts/resolve-payment.ts scripts/migrate-to-postgres.ts scripts/
 COPY scripts/docker-entrypoint.sh /usr/local/bin/evenlane-entrypoint
 COPY scripts/supervise-live.sh /usr/local/bin/evenlane-supervise
 RUN chmod 0755 /usr/local/bin/evenlane-entrypoint /usr/local/bin/evenlane-supervise && mkdir -p /data && chown node:node /data

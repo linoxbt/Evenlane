@@ -96,6 +96,8 @@ if [ "$role" = "nodes" ] || [ "${EVENLANE_RUN_NODES:-}" = "1" ]; then
   # Tokens (stablecoins) the nodes open, accept and pay channels in, from EVENLANE_NODE_UDTS.
   # A bad list stops the boot rather than start nodes with a config nobody asked for.
   node /app/scripts/node-udts.mjs "$nodes_dir/a/config.yml" "$nodes_dir/b/config.yml" || { echo "evenlane-entrypoint: EVENLANE_NODE_UDTS is not valid" >&2; exit 1; }
+  # Browser wallets: node b takes peers from outside the container and funds its side of their channels.
+  node /app/scripts/node-public.mjs "$nodes_dir/b/config.yml" || { echo "evenlane-entrypoint: wallet channel settings are not valid" >&2; exit 1; }
   chown -R "$uid:$gid" "$nodes_dir"
   chmod -R go-rwx "$nodes_dir"
   if [ "$role" = "nodes" ]; then

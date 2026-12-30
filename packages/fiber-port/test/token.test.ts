@@ -109,6 +109,56 @@ test("paying refuses an invoice for a different token than the tab's, before sen
   assert.equal(r.status, "succeeded");
 });
 
+test("rebalancing the tUSD channel moves tUSD over that channel only, and never the CKB channel", async () => {
+  const pubkeys: Record<string, string> = { [PAYER]: "02" + "aa".repeat(32), [PAYEE]: PAYEE_PK };
+  const tUnit = 100_000_000n; // 1 tUSD
+  // The live state after the first payments: the payer side holds 9,994 tUSD and the payee side 6.
+  // The CKB channel next to it is drained the other way, to prove it is left alone.
+  const tusdCh = (local: bigint, remote: bigint) => ({ ...channel(TUSD_RPC, "0x" + local.toString(16)), remote_balance: "0x" + remote.toString(16) });
+  const ckbCh = (local: bigint, remote: bigint) => ({ ...channel(null, "0x" + local.toString(16)), remote_balance: "0x" + remote.toString(16) });
+  const calls = stubNode((m, p, url) => {
+    if (m === "node_info") return { result: { pubkey: pubkeys[url] } };
+    if (m === "list_channels") {
+      // Each node sees the channel from its own side.
+      return url === PAYER
+        ? { result: { channels: [ckbCh(10n * tUnit, 990n * tUnit), tusdCh(9994n * tUnit, 6n * tUnit)] } }
+        : { result: { channels: [ckbCh(990n * tUnit, 10n * tUnit), tusdCh(6n * tUnit, 9994n * tUnit)] } };
+    }
+    if (m === "new_invoice") return { result: { invoice_address: "fibt1rebal", invoice: { data: { payment_hash: HASH } } } };
+    if (m === "send_payment") return { result: { status: "Success" } };
+    return { result: {} };
+  });
+  const r = await port().rebalance({ network: "testnet", udt: TUSD_SCRIPT, unitMinor: tUnit });
+  assert.equal(r.action, "moved");
+  // The payee side is below 40%, so the payer node tops it up toward half: 5000 - 6 = 4994 tUSD.
+  assert.equal(r.direction, "toPayee");
+  assert.equal(r.amountMinor, (4994n * tUnit).toString());
+  const inv = calls.find((c) => c.method === "new_invoice")!;
+  assert.equal(inv.url, PAYEE, "the node being topped up makes the invoice");
+  assert.deepEqual(inv.params.udt_type_script, TUSD_RPC, "the invoice is in tUSD");
+  assert.equal(calls.find((c) => c.method === "send_payment")!.url, PAYER);
+
+  // The same channels, run for CKB: only the CKB channel is looked at, and its own amounts are used.
+  const before = calls.length;
+  const c = await port().rebalance({ network: "testnet" });
+  assert.equal(c.direction, "toPayer");
+  assert.equal(c.payerMinor, (10n * tUnit).toString(), "CKB run reads the CKB channel, not tUSD");
+  const ckbInv = calls.slice(before).find((x) => x.method === "new_invoice")!;
+  assert.equal(ckbInv.params.udt_type_script, undefined, "a CKB rebalance invoice names no token");
+});
+
+test("a token rebalance keeps one whole token as margin and moves nothing smaller than one token", async () => {
+  const pubkeys: Record<string, string> = { [PAYER]: "02" + "aa".repeat(32), [PAYEE]: PAYEE_PK };
+  const tUnit = 100_000_000n;
+  // 1.5 tUSD channel, all on the payer side: half is 0.75 tUSD, less than one whole token.
+  const ch = { ...channel(TUSD_RPC, "0x" + (150_000_000n).toString(16)), remote_balance: "0x0" };
+  const calls = stubNode((m, _p, url) => (m === "node_info" ? { result: { pubkey: pubkeys[url] } } : m === "list_channels" ? { result: { channels: [ch] } } : { result: {} }));
+  const r = await port().rebalance({ network: "testnet", udt: TUSD_SCRIPT, unitMinor: tUnit });
+  assert.equal(r.action, "none");
+  assert.equal(r.reason, "too little to move");
+  assert.ok(!calls.some((c) => c.method === "send_payment"));
+});
+
 test("rebalancing never touches a token channel", async () => {
   const pubkeys: Record<string, string> = { [PAYER]: "02" + "aa".repeat(32), [PAYEE]: PAYEE_PK };
   // Only a tUSD channel between the nodes: nothing to rebalance in CKB.

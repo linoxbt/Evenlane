@@ -371,14 +371,27 @@ export class LiveFiberPort implements FiberPort {
    * the organizer pays guests the other way, so when either side falls below lowPct of the channel the
    * other side pays it back toward half (at most maxMoveMinor per run, keeping 1 CKB margin).
    */
-  async rebalance(opts: { lowPct?: number; maxMoveMinor?: bigint; network?: "testnet" | "mainnet" } = {}): Promise<RebalanceResult> {
+  async rebalance(
+    opts: {
+      lowPct?: number;
+      maxMoveMinor?: bigint;
+      network?: "testnet" | "mainnet";
+      /** Rebalance the channel in this token instead of the CKB channel; amounts are then in its units. */
+      udt?: UdtScript | null;
+      /** One whole unit of the currency (1 CKB = 10^8 shannons; a token: 10^decimals). Margin and least move. */
+      unitMinor?: bigint;
+    } = {},
+  ): Promise<RebalanceResult> {
     const lowPct = BigInt(opts.lowPct ?? 40);
-    const maxMove = opts.maxMoveMinor ?? 50_000_000_000n; // 500 CKB per run
+    const udt = opts.udt ?? null;
+    const unit = opts.unitMinor ?? 100_000_000n;
+    const maxMove = opts.maxMoveMinor ?? (udt ? null : 50_000_000_000n); // CKB: 500 CKB per run
     const payeeKey = await this.pubkey("payee");
     const payerKey = await this.pubkey("payer");
     const fromPayer = await rpc<any>(this.cfg.payer, "list_channels", { pubkey: payeeKey }, 10_000);
-    // CKB channels only: a token channel's balance is in token units, and rebalancing moves CKB.
-    const ch = (fromPayer?.channels ?? []).find((c: any) => isChannelReady(c.state) && channelUdt(c) === null);
+    // Only the channel in this currency: a token channel's balance is in token units, a CKB one's in shannons.
+    const mine = (c: any) => isChannelReady(c.state) && sameScript(channelUdt(c), udt);
+    const ch = (fromPayer?.channels ?? []).find(mine);
     if (!ch) return { action: "none", reason: "no ready channel" };
     const local = BigInt(ch.local_balance ?? "0x0");
     const remote = BigInt(ch.remote_balance ?? "0x0");
@@ -392,20 +405,22 @@ export class LiveFiberPort implements FiberPort {
     // The sender's own view of what it can send (excludes its reserve and in-flight TLCs).
     const [sender, receiver, receiverKey] = direction === "toPayer" ? [this.cfg.payee, this.cfg.payer, payerKey] : [this.cfg.payer, this.cfg.payee, payeeKey];
     const fromSender = direction === "toPayer" ? await rpc<any>(sender, "list_channels", { pubkey: receiverKey }, 10_000) : fromPayer;
-    const sch = (fromSender?.channels ?? []).find((c: any) => c.channel_id === ch.channel_id) ?? (fromSender?.channels ?? []).find((c: any) => isChannelReady(c.state) && channelUdt(c) === null);
+    const sch = (fromSender?.channels ?? []).find((c: any) => c.channel_id === ch.channel_id) ?? (fromSender?.channels ?? []).find(mine);
     const spendable = sch ? BigInt(sch.local_balance ?? "0x0") - BigInt(sch.offered_tlc_balance ?? "0x0") : 0n;
     let amount = total / 2n - (direction === "toPayer" ? local : remote);
-    if (amount > maxMove) amount = maxMove;
-    if (amount > spendable - 100_000_000n) amount = spendable - 100_000_000n; // keep 1 CKB margin
-    if (amount < 100_000_000n) return { action: "none", reason: "too little to move", direction, ...base };
-    const inv = await rpc<any>(receiver, "new_invoice", {
+    if (maxMove !== null && amount > maxMove) amount = maxMove;
+    if (amount > spendable - unit) amount = spendable - unit; // keep one whole unit as margin
+    if (amount < unit) return { action: "none", reason: "too little to move", direction, ...base };
+    const invoice: Record<string, unknown> = {
       amount: minorToHex(amount.toString()),
       currency: opts.network === "mainnet" ? "Fibb" : "Fibt",
       description: "evenlane rebalance",
       expiry: INVOICE_EXPIRY_1H,
       hash_algorithm: "sha256",
       [this.expiryField]: FINAL_EXPIRY_DELTA_16H,
-    });
+    };
+    if (udt) invoice.udt_type_script = toRpcScript(udt);
+    const inv = await rpc<any>(receiver, "new_invoice", invoice);
     const hash: string = inv?.invoice?.data?.payment_hash;
     const sent = await rpc<any>(sender, "send_payment", { invoice: inv.invoice_address, max_fee_amount: MAX_FEE_1CKB, timeout: SEND_TIMEOUT_120S }, 130_000);
     let status: string = sent?.status ?? "Created";
@@ -413,7 +428,7 @@ export class LiveFiberPort implements FiberPort {
       await new Promise((ok) => setTimeout(ok, 1000));
       status = (await rpc<any>(sender, "get_payment", { payment_hash: hash }, 10_000))?.status ?? status;
     }
-    this.log(`rebalance moved ${amount} ${direction === "toPayer" ? "payee->payer" : "payer->payee"}: ${status} ${hash}`);
+    this.log(`rebalance moved ${amount}${udt ? ` of token ${udt.args.slice(0, 10)}…` : ""} ${direction === "toPayer" ? "payee->payer" : "payer->payee"}: ${status} ${hash}`);
     return { action: status === "Success" ? "moved" : status === "Failed" ? "failed" : "pending", direction, amountMinor: amount.toString(), paymentHash: hash, ...base };
   }
 
