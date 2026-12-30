@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { Settlement } from "@evenlane/shared";
 import { api } from "../api.ts";
@@ -14,6 +14,16 @@ export default function NewTab() {
   const [nodeKey, setNodeKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A hub that holds no money (mainnet, or EVENLANE_HUB_TABS=0) offers own-node tabs only.
+  const [hubTabs, setHubTabs] = useState(true);
+  useEffect(() => {
+    api.health().then((h) => {
+      if (h?.hubTabs === false) {
+        setHubTabs(false);
+        setSettlement("own");
+      }
+    }).catch(() => undefined);
+  }, []);
 
   async function create(e: FormEvent) {
     e.preventDefault();
@@ -49,13 +59,13 @@ export default function NewTab() {
         </label>
         <fieldset className="choice">
           <legend>How will people pay?</legend>
-          <label className={`choice-opt ${settlement === "hub" ? "on" : ""}`}>
+          {hubTabs && <label className={`choice-opt ${settlement === "hub" ? "on" : ""}`}>
             <input type="radio" name="settlement" value="hub" checked={settlement === "hub"} onChange={() => setSettlement("hub")} />
             <span>
               <b>Try it now, no setup</b>
-              <span className="small muted">Payments go over the demo's two testnet Fiber nodes. Guests split receipts with you, the organizer.</span>
+              <span className="small muted">Payments go over the demo's two testnet Fiber nodes, which the demo holds. Money between guests goes through you, the organizer.</span>
             </span>
-          </label>
+          </label>}
           <label className={`choice-opt ${settlement === "own" ? "on" : ""}`}>
             <input type="radio" name="settlement" value="own" checked={settlement === "own"} onChange={() => setSettlement("own")} />
             <span>

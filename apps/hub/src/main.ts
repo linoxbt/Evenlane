@@ -71,6 +71,10 @@ function minorFromEnv(name: string, def: bigint): bigint | undefined {
   return v === 0n ? undefined : v;
 }
 
+const network = env.EVENLANE_NETWORK || "testnet";
+const hubTabs = network !== "mainnet" && env.EVENLANE_HUB_TABS !== "0";
+if (network === "mainnet" && env.EVENLANE_HUB_TABS === "1") console.error("[config] EVENLANE_HUB_TABS=1 is ignored on mainnet: hub-node tabs are custodial and stay off");
+
 // Alerts are bound once the app (and its logger) exists.
 let alertImpl: Alerter | null = null;
 const opsToken = env.EVENLANE_OPS_TOKEN?.trim() || undefined;
@@ -89,7 +93,9 @@ const app = buildApp({
   rateLimitPerMin: rateLimitFromEnv(env.RATE_LIMIT_PER_MIN),
   // In organizer mode (the hosted demo) guests share one node, so every debt must involve the organizer.
   settlement: autoBind === "organizer" ? "organizer" : "any",
-  network: env.EVENLANE_NETWORK || "testnet",
+  network,
+  // Hub-node tabs are custodial (the hub holds both nodes), so they never run on mainnet.
+  hubTabs,
   // Defaults keep a public demo from being drained: 500 CKB a day in all, 60 CKB a day per tab,
   // 20 payments an hour per client.
   dailyBudgetMinor: minorFromEnv("EVENLANE_DAILY_BUDGET_MINOR", 50_000_000_000n),

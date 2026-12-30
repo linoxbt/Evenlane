@@ -94,7 +94,7 @@ test("a cancelled invoice that was paid anyway still settles when the secret is 
   assert.equal((await s.call("GET", `/api/trips/${t}`, undefined, bao)).body.obligations[0].status, "paid");
 });
 
-test("organizer mode limits guests in hub tabs only; own-node tabs let anyone owe anyone", async () => {
+test("organizer mode routes guest debts through the organizer in hub tabs only; own-node tabs pay directly", async () => {
   const s = setup({ settlement: "organizer" });
   for (const settlement of ["hub", "own"] as const) {
     const c = await s.call("POST", "/api/trips", { name: "T", displayName: "Ada", settlement });
@@ -103,8 +103,11 @@ test("organizer mode limits guests in hub tabs only; own-node tabs let anyone ow
     const d = await s.call("POST", "/api/trips/join", { joinCode: c.body.trip.joinCode, displayName: "Cho" });
     const receipt = { totalMinor: "300", memo: "x", splitMode: "equal", participants: [b.body.member.id, d.body.member.id] };
     const r = await s.call("POST", `/api/trips/${t}/receipts`, receipt, b.body.token);
-    if (settlement === "hub") assert.equal(r.body.error, "GUEST_TO_GUEST");
-    else assert.equal(r.status, 201);
+    assert.equal(r.status, 201);
+    const organizer = c.body.member.id;
+    const touchesOrganizer = r.body.obligations.every((o: any) => o.fromMemberId === organizer || o.toMemberId === organizer);
+    // Hub tab: Cho owes Ada, Ada owes Bao. Own-node tab: Cho owes Bao directly.
+    assert.equal(touchesOrganizer, settlement === "hub");
   }
 });
 
@@ -167,4 +170,30 @@ test("replaying the event log rebuilds direct payments exactly", async () => {
   const before = s.store.snapshot();
   s.store.rebuildProjection();
   assert.deepEqual(s.store.snapshot(), before);
+});
+
+test("with hub-node tabs off (mainnet), only own-node tabs start and old hub tabs send nothing", async () => {
+  const on = setup();
+  const old = await on.call("POST", "/api/trips", { name: "T", displayName: "Ada" });
+  // The same store under a hub with hub-node tabs off.
+  const store = on.store;
+  const app = buildApp({ store, port: new FakeFiberPort(), pollMs: 1, pollTimeoutMs: 20, hubTabs: false });
+  const call = async (method: string, url: string, body?: unknown, token?: string) => {
+    const res = await app.inject({ method: method as any, url, payload: body as any, headers: token ? { authorization: `Bearer ${token}` } : {} });
+    return { status: res.statusCode, body: res.json() as any };
+  };
+  assert.equal((await call("GET", "/api/health")).body.hubTabs, false);
+  const hub = await call("POST", "/api/trips", { name: "T", displayName: "Ada" });
+  assert.equal(hub.status, 403);
+  assert.equal(hub.body.error, "HUB_TABS_OFF");
+  assert.equal((await call("POST", "/api/trips", { name: "T", displayName: "Ada", settlement: "own" })).status, 201);
+  const t = old.body.trip.id;
+  const b = await call("POST", "/api/trips/join", { joinCode: old.body.trip.joinCode, displayName: "Bao" });
+  await call("POST", `/api/trips/${t}/receipts`, { totalMinor: "200000000", memo: "x", splitMode: "equal" }, old.body.token);
+  const ob = (await call("GET", `/api/trips/${t}`, undefined, b.body.token)).body.obligations[0];
+  const pay = await call("POST", `/api/trips/${t}/obligations/${ob.id}/pay`, {}, b.body.token);
+  assert.equal(pay.status, 403);
+  assert.equal(pay.body.error, "HUB_TABS_OFF");
+  assert.equal(store.pendingPaymentsForTrip(t).length, 0);
+  assert.equal((await call("GET", `/api/trips/${t}`, undefined, b.body.token)).body.obligations[0].status, "open");
 });

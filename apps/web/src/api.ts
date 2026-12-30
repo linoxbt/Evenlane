@@ -72,7 +72,7 @@ export type JoinPreview = { tripId: string; tripName: string; settlement?: Settl
 const lastView = new Map<string, { etag: string; view: TripView }>();
 
 export const api = {
-  health: () => call<{ ok: boolean; fiberMode: "live"; network: string; settlement?: "organizer" | "any" }>("GET", "/health").then((r) => r.data),
+  health: () => call<{ ok: boolean; fiberMode: "live"; network: string; settlement?: "organizer" | "any"; hubTabs?: boolean }>("GET", "/health").then((r) => r.data),
   stats: () => call<NetworkStats>("GET", "/stats").then((r) => r.data),
   proof: (hash: string) => call<PaymentProof>("GET", `/proof/${encodeURIComponent(hash)}`).then((r) => r.data),
   async createTrip(name: string, displayName: string, settlement: Settlement = "hub", fiberPubkey?: string) {

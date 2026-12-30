@@ -12,7 +12,7 @@ import {
   AddReceiptBody, CreateTripBody, DirectInvoiceBody, JoinTripBody, MAX_MEMBERS, MAX_RECEIPTS, PayBody, PaymentProofBody, SetFiberNodeBody,
   settlementOf, type Asset, type Member, type PublicMember, type Receipt, type Trip, type TripView,
 } from "@evenlane/shared";
-import { LedgerError, issueObligations, netEdges, parseMinor, remaining, splitEqual, splitExact } from "@evenlane/ledger";
+import { LedgerError, issueObligations, routeThroughHub, netEdges, parseMinor, remaining, splitEqual, splitExact } from "@evenlane/ledger";
 import { FiberError, type FiberPort } from "@evenlane/fiber-port";
 import { Store } from "./store.ts";
 import { HttpError, PaymentEngine, type PaymentOptions } from "./payments.ts";
@@ -50,6 +50,12 @@ export type AppOptions = PaymentOptions & {
   paymentsFrozen?: boolean;
   /** Network reported by /api/health. */
   network?: string;
+  /**
+   * Hub-node tabs, where the hub's own two nodes send and receive every payment, are custodial: the
+   * hub could pay itself. false refuses new ones and their payments; own-node tabs keep working.
+   * main.ts turns them off on mainnet. Default true (the testnet demo).
+   */
+  hubTabs?: boolean;
   /** The pay route answers within this long; the flow continues and the client polls. */
   payRespondWithinMs?: number;
   /** Bearer token for the operator routes under /api/ops (at least 32 characters). Off when unset. */
@@ -124,6 +130,7 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
   const payPerHour = opts.payLimitPerHour ?? 0;
   const payLimit = rate > 0 && payPerHour > 0 ? { config: { rateLimit: { max: payPerHour, timeWindow: "1 hour" } } } : strict;
   const settlement = opts.settlement ?? "any";
+  const hubTabs = opts.hubTabs ?? true;
 
   app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
@@ -221,7 +228,7 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
   // Registered as a plugin so helmet and the rate limiter (registered above) wrap every route.
   app.register(async (api) => {
 
-    api.get("/api/health", async () => ({ ok: true, fiberMode: port.mode, network: opts.network ?? "testnet", settlement }));
+    api.get("/api/health", async () => ({ ok: true, fiberMode: port.mode, network: opts.network ?? "testnet", settlement, hubTabs }));
 
     // Public figures for the landing page. Cached briefly: every visitor polls it.
     let statsCache: { at: number; body: ReturnType<Store["stats"]> } | null = null;
@@ -232,6 +239,9 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
 
     api.post("/api/trips", strict, async (req, reply) => {
       const body = parse(CreateTripBody, req.body);
+      if (body.settlement === "hub" && !hubTabs) {
+        throw new HttpError(403, "HUB_TABS_OFF", "This hub only runs tabs where everyone uses their own Fiber node, so it never holds anyone's money. Start the tab with your own node.");
+      }
       const asset: Asset = { kind: "ckb", displayDecimals: 8, network: body.asset?.network ?? "testnet" };
       let joinCode = newJoinCode();
       while (store.tripByJoinCode(joinCode)) joinCode = newJoinCode();
@@ -310,14 +320,13 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
         id: ulid(), tripId: trip.id, paidByMemberId: member.id, totalMinor: total.toString(), memo: body.memo, splitMode: body.splitMode,
         ...(body.splitMode === "exact" ? { shares: body.shares } : {}), ...(participants ? { participants } : {}), createdAt: now(),
       };
-      const obligations = issueObligations({ tripId: trip.id, receiptId: receipt.id, payerId: member.id, shares, createdAt: receipt.createdAt, newId: ulid });
-      // Hub tabs on the hosted demo: guests share one Fiber node, so every debt runs to or from the
-      // organizer. Own-node tabs have no such limit: everyone pays from their own node.
+      let obligations = issueObligations({ tripId: trip.id, receiptId: receipt.id, payerId: member.id, shares, createdAt: receipt.createdAt, newId: ulid });
+      // Hub tabs on the hosted demo: guests share one Fiber node and cannot pay each other, so a debt
+      // between two guests is settled through the organizer (the guest pays the organizer, the
+      // organizer pays the guest who was owed). Balances are unchanged. Own-node tabs pay directly.
       if (settlement === "organizer" && settlementOf(trip) === "hub") {
         const organizerId = store.members(trip.id)[0]?.id;
-        if (obligations.some((o) => o.fromMemberId !== organizerId && o.toMemberId !== organizerId)) {
-          throw new HttpError(422, "GUEST_TO_GUEST", "In a tab paid through the hub's nodes, guests split receipts with the organizer only. To let anyone owe anyone, start a tab where everyone uses their own Fiber node.");
-        }
+        if (organizerId) obligations = routeThroughHub(obligations, organizerId, ulid);
       }
       store.append(trip.id, [{ type: "ReceiptAdded", receipt }, { type: "ObligationsIssued", receiptId: receipt.id, obligations }]);
       payments.autoNet(trip.id);
@@ -327,6 +336,7 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
     api.post<{ Params: { tripId: string; obligationId: string } }>("/api/trips/:tripId/obligations/:obligationId/pay", payLimit, async (req, reply) => {
       const { member, trip } = authTrip(req, req.params.tripId);
       if (opts.paymentsFrozen) throw new HttpError(503, "PAYMENTS_PAUSED", "Payments are paused for node maintenance. Nothing was sent. Try again later.");
+      if (!hubTabs && settlementOf(trip) === "hub") throw new HttpError(403, "HUB_TABS_OFF", "This hub no longer sends payments through its own nodes. Nothing was sent.");
       const body = parse(PayBody, req.body ?? {});
       const { payment, done } = await payments.start(trip, member, req.params.obligationId, body.expectedAmountMinor, body.amountMinor);
       // Answer within a bounded time. The flow keeps going; the client polls GET /payments/:id.
