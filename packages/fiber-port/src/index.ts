@@ -27,7 +27,26 @@ export type ParsedInvoice = {
   payeePubkey: string | null;
   /** When the invoice stops being payable (ISO), if it says. */
   expiresAt: string | null;
+  /** The token the invoice is for; null for CKB. */
+  udtScript: UdtScript | null;
 };
+
+export type UdtScript = { codeHash: string; hashType: "type" | "data" | "data1" | "data2"; args: string };
+
+/** Decode a molecule-serialized CKB Script (as in an invoice's udt_script attribute). Null if malformed. */
+export function decodeMoleculeScript(hex: string): UdtScript | null {
+  const b = Buffer.from(hex.replace(/^0x/, ""), "hex");
+  if (b.length < 16) return null;
+  const total = b.readUInt32LE(0);
+  if (total !== b.length) return null;
+  const [o0, o1, o2] = [b.readUInt32LE(4), b.readUInt32LE(8), b.readUInt32LE(12)];
+  if (o0 !== 16 || o1 - o0 !== 32 || o2 - o1 !== 1 || o2 + 4 > total) return null;
+  const hashTypes: Record<number, UdtScript["hashType"]> = { 0: "data", 1: "type", 2: "data1", 4: "data2" };
+  const hashType = hashTypes[b[o1]];
+  const argsLen = b.readUInt32LE(o2);
+  if (!hashType || o2 + 4 + argsLen !== total) return null;
+  return { codeHash: "0x" + b.subarray(o0, o1).toString("hex"), hashType, args: "0x" + b.subarray(o2 + 4).toString("hex") };
+}
 
 /** sha256 of a 0x-hex secret, as 0x-hex. */
 export function hashPreimage(preimage: string): string {
@@ -51,6 +70,7 @@ function toParsed(inv: any): ParsedInvoice {
     paymentHash: hash,
     payeePubkey: (invoiceAttr(inv, "payee_public_key") ?? null)?.toString().toLowerCase().replace(/^0x/, "") ?? null,
     expiresAt: ts != null && expSecs != null && Number.isFinite(expSecs) ? new Date(ts + expSecs * 1000).toISOString() : null,
+    udtScript: invoiceAttr(inv, "udt_script") ? decodeMoleculeScript(String(invoiceAttr(inv, "udt_script"))) : null,
   };
 }
 
@@ -220,7 +240,7 @@ export type LiveConfig = {
   /** memberId -> role. Re-read on each call so the demo can bind members without a restart. */
   memberRoles: () => Map<string, "payer" | "payee">;
   /** Fallback for members not in the map (the public demo binds by rule, e.g. organizer = payee). */
-  autoRole?: (memberId: string) => "payer" | "payee" | undefined;
+  autoRole?: (memberId: string) => "payer" | "payee" | undefined | Promise<"payer" | "payee" | undefined>;
   /** Largest single payment this hub will send, in minor units. */
   maxPaymentMinor?: bigint;
   log?: (msg: string) => void;
@@ -253,8 +273,8 @@ export class LiveFiberPort implements FiberPort {
     return this.cfg.maxPaymentMinor ?? DEFAULT_MAX_PAYMENT_MINOR;
   }
 
-  private nodeFor(memberId: string): { role: "payer" | "payee"; node: NodeConf } {
-    const role = this.cfg.memberRoles().get(memberId) ?? this.cfg.autoRole?.(memberId);
+  private async nodeFor(memberId: string): Promise<{ role: "payer" | "payee"; node: NodeConf }> {
+    const role = this.cfg.memberRoles().get(memberId) ?? (await this.cfg.autoRole?.(memberId));
     if (!role) throw new FiberError("MEMBER_NODE_UNBOUND", `Member ${memberId} has no Fiber node bound on this hub.`, 409, { notSent: true });
     return { role, node: role === "payer" ? this.cfg.payer : this.cfg.payee };
   }
@@ -267,7 +287,7 @@ export class LiveFiberPort implements FiberPort {
   }
 
   async payerNodeFor(debtorMemberId: string): Promise<string> {
-    const { role } = this.nodeFor(debtorMemberId);
+    const { role } = await this.nodeFor(debtorMemberId);
     return `${role}:${await this.pubkey(role)}`;
   }
 
@@ -372,8 +392,8 @@ export class LiveFiberPort implements FiberPort {
     const amount = BigInt(input.amountMinor);
     const cap = this.maxPaymentMinor;
     if (amount > cap) throw new FiberError("PAYMENT_TOO_LARGE", `Payment ${amount} is above the hub cap ${cap}.`, 422, { notSent: true });
-    const debtor = this.nodeFor(input.debtorMemberId);
-    const creditor = this.nodeFor(input.creditorMemberId);
+    const debtor = await this.nodeFor(input.debtorMemberId);
+    const creditor = await this.nodeFor(input.creditorMemberId);
     if (debtor.role === creditor.role) throw new FiberError("SAME_NODE", "Debtor and creditor are bound to the same node.", 409, { notSent: true });
     const peer = await this.pubkey(creditor.role);
     // Short timeout: this runs while the person waits for the Pay button to answer.
@@ -394,7 +414,7 @@ export class LiveFiberPort implements FiberPort {
   }
 
   async createInvoice(input: { creditorMemberId: string; amountMinor: string; memo: string; asset: Asset }) {
-    const { node } = this.nodeFor(input.creditorMemberId);
+    const { node } = await this.nodeFor(input.creditorMemberId);
     // The payee's node generates the payment secret itself (no payment_preimage sent), so the hub
     // never chooses it. Every failure in here happens before any payment exists: always notSent.
     const base: Record<string, unknown> = {
@@ -433,7 +453,7 @@ export class LiveFiberPort implements FiberPort {
   }
 
   async payInvoice(input: { debtorMemberId: string; invoiceAddress: string; amountMinor: string; asset: Asset; payerNode?: string | null }): Promise<FiberPayResult> {
-    const { node } = input.payerNode ? this.nodeByRef(input.payerNode) : this.nodeFor(input.debtorMemberId);
+    const { node } = input.payerNode ? this.nodeByRef(input.payerNode) : await this.nodeFor(input.debtorMemberId);
     // Checks before send_payment: a failure here means nothing was sent.
     let parsed: any;
     try {
@@ -474,7 +494,7 @@ export class LiveFiberPort implements FiberPort {
   async getPayment(input: { debtorMemberId: string; paymentHash: string; payerNode?: string | null }): Promise<FiberPayResult> {
     // Always ask the node that sent the payment, never whatever the member is bound to now.
     const ref = input.payerNode ? this.nodeByRef(input.payerNode) : null;
-    const node = ref ? ref.node : this.nodeFor(input.debtorMemberId).node;
+    const node = ref ? ref.node : (await this.nodeFor(input.debtorMemberId)).node;
     let res: any;
     try {
       res = await rpc<any>(node, "get_payment", { payment_hash: input.paymentHash });
@@ -518,7 +538,7 @@ export class LiveFiberPort implements FiberPort {
   }
 }
 
-export function fiberPortFromEnv(env = process.env, opts: { autoRole?: (memberId: string) => "payer" | "payee" | undefined } = {}): FiberPort {
+export function fiberPortFromEnv(env = process.env, opts: { autoRole?: LiveConfig["autoRole"] } = {}): FiberPort {
   // Evenlane always settles over real Fiber nodes; there is no simulated mode.
   if (env.FIBER_MODE && env.FIBER_MODE.toLowerCase() !== "live") throw new Error(`FIBER_MODE=${env.FIBER_MODE} is not supported: Evenlane only runs against real Fiber nodes`);
   const need = (k: string) => {

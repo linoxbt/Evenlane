@@ -7,7 +7,7 @@ import { FiberError, type FiberPayResult, type FiberPort, type ParsedInvoice } f
 
 export class FakeFiberPort implements FiberPort {
   readonly mode = "live" as const;
-  private invoices = new Map<string, { amountMinor: string; preimage: string; payeePubkey: string }>();
+  private invoices = new Map<string, { amountMinor: string; preimage: string; payeePubkey: string; asset?: Asset }>();
   private payments = new Map<string, FiberPayResult>();
   private byInvoice = new Map<string, string>();
 
@@ -17,15 +17,15 @@ export class FakeFiberPort implements FiberPort {
   }
 
   async createInvoice(input: { creditorMemberId: string; amountMinor: string; memo: string; asset: Asset }) {
-    return this.issue(input.amountMinor, "02" + "fa".repeat(32));
+    return this.issue(input.amountMinor, "02" + "fa".repeat(32), input.asset);
   }
 
   /** An invoice "signed" by any node: the payee's secret stays here, as on a real node. */
-  issue(amountMinor: string, payeePubkey: string) {
+  issue(amountMinor: string, payeePubkey: string, asset?: Asset) {
     const id = ulid();
     const preimage = "0x" + randomBytes(32).toString("hex");
     const paymentHash = "0x" + createHash("sha256").update(Buffer.from(preimage.slice(2), "hex")).digest("hex");
-    this.invoices.set(paymentHash, { amountMinor, preimage, payeePubkey });
+    this.invoices.set(paymentHash, { amountMinor, preimage, payeePubkey, asset });
     this.byInvoice.set(`fibt1${id.toLowerCase()}`, paymentHash);
     return { invoiceAddress: `fibt1${id.toLowerCase()}`, paymentHash, payeePubkey, preimage };
   }
@@ -34,7 +34,8 @@ export class FakeFiberPort implements FiberPort {
     const paymentHash = this.byInvoice.get(invoiceAddress);
     const inv = paymentHash ? this.invoices.get(paymentHash) : undefined;
     if (!paymentHash || !inv) throw new FiberError("BAD_INVOICE", "Unknown invoice.", 422, { notSent: true });
-    return { amountMinor: inv.amountMinor, currency: "Fibt", paymentHash, payeePubkey: inv.payeePubkey, expiresAt: new Date(Date.now() + 3600_000).toISOString() };
+    const udtScript = inv.asset?.kind === "udt" ? { ...inv.asset.script } : null;
+    return { amountMinor: inv.amountMinor, currency: "Fibt", paymentHash, payeePubkey: inv.payeePubkey, expiresAt: new Date(Date.now() + 3600_000).toISOString(), udtScript };
   }
 
   async payInvoice(input: { debtorMemberId: string; invoiceAddress: string; amountMinor: string; asset: Asset }): Promise<FiberPayResult> {

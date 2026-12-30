@@ -194,7 +194,7 @@ test("there is no simulated mode: FIBER_MODE=mock and missing RPC addresses are 
 test("parseInvoice reads amount, hash, payee key and expiry; a node parse error is BAD_INVOICE", async () => {
   const PK = "02" + "ef".repeat(32);
   stubNode(() => ({ result: { invoice: { amount: "0x5f5e100", currency: "Fibt", data: { timestamp: "0x" + (1_700_000_000_000).toString(16), payment_hash: HASH, attrs: [{ expiry_time: "0xe10" }, { payee_public_key: PK }] } } } }));
-  assert.deepEqual(await port().parseInvoice("fibt1"), { amountMinor: "100000000", currency: "Fibt", paymentHash: HASH, payeePubkey: PK, expiresAt: new Date(1_700_000_000_000 + 3600_000).toISOString() });
+  assert.deepEqual(await port().parseInvoice("fibt1"), { amountMinor: "100000000", currency: "Fibt", paymentHash: HASH, payeePubkey: PK, expiresAt: new Date(1_700_000_000_000 + 3600_000).toISOString(), udtScript: null });
   stubNode(() => ({ error: { code: -32602, message: "invalid invoice" } }));
   await assert.rejects(port().parseInvoice("nope"), { code: "BAD_INVOICE" });
 });

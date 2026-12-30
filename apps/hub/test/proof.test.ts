@@ -1,5 +1,6 @@
 // Payment proof: the secret learned by paying is stored only if it hashes to the payment hash,
 // and anyone can fetch it to check.
+import { testStore } from "./test-store.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -9,7 +10,7 @@ import { buildApp } from "../src/app.ts";
 import { Store } from "../src/store.ts";
 
 function setup(port = new FakeFiberPort()) {
-  const store = new Store(":memory:");
+  const store = testStore();
   const app = buildApp({ store, port, pollMs: 1, pollTimeoutMs: 20 });
   const call = async (method: string, url: string, body?: unknown, token?: string) => {
     const res = await app.inject({ method: method as any, url, payload: body as any, headers: token ? { authorization: `Bearer ${token}` } : {} });
@@ -52,7 +53,7 @@ test("a preimage that does not match the hash is not stored", async () => {
 
 test("the operator freeze switch refuses new payments and sends nothing", async () => {
   const port = new FakeFiberPort();
-  const store = new Store(":memory:");
+  const store = testStore();
   const app = buildApp({ store, port, pollMs: 1, pollTimeoutMs: 20, paymentsFrozen: true });
   const call = async (method: string, url: string, body?: unknown, token?: string) => {
     const res = await app.inject({ method: method as any, url, payload: body as any, headers: token ? { authorization: `Bearer ${token}` } : {} });
@@ -61,5 +62,5 @@ test("the operator freeze switch refuses new payments and sends nothing", async 
   const res = await payOnce(call);
   assert.equal(res.status, 503);
   assert.equal(res.body.error, "PAYMENTS_PAUSED");
-  assert.equal(store.spentSince("1970-01-01T00:00:00.000Z"), 0n);
+  assert.equal((await store.spentSince("1970-01-01T00:00:00.000Z")), 0n);
 });

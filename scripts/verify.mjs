@@ -23,10 +23,10 @@ const write = !args.has("--no-write");
 const skipAudit = args.has("--skip-audit");
 const work = mkdtempSync(join(tmpdir(), "evenlane-verify-"));
 
-function run(cmd, cmdArgs, cwd = root) {
+function run(cmd, cmdArgs, cwd = root, extraEnv = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = spawn(cmd, cmdArgs, { cwd, env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" } });
+    const child = spawn(cmd, cmdArgs, { cwd, env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1", ...extraEnv } });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));
@@ -54,12 +54,13 @@ function parseJunit(xml) {
 const testFiles = (dir, suffix) =>
   existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(suffix)).sort().map((f) => join(dir, f)) : [];
 
-async function testFile(file, cwd, execArgv) {
-  const report = join(work, `${relative(root, file).replace(/[\\/]/g, "_")}.xml`);
+async function testFile(file, cwd, execArgv, env = {}, tag = "") {
+  const report = join(work, `${tag}${relative(root, file).replace(/[\\/]/g, "_")}.xml`);
   const res = await run(
     process.execPath,
     [...execArgv, "--test", "--test-reporter=junit", `--test-reporter-destination=${report}`, file],
     cwd,
+    env,
   );
   const cases = existsSync(report) ? parseJunit(readFileSync(report, "utf8")) : [];
   const failed = res.code !== 0 && !cases.some((c) => c.status === "fail");
@@ -95,9 +96,9 @@ async function command(name, cmd, cmdArgs, cwd, note) {
   return step;
 }
 
-async function suite(name, files, cwd, execArgv) {
+async function suite(name, files, cwd, execArgv, env = {}, tag = "") {
   const started = Date.now();
-  const results = await pool(files, 4, (f) => testFile(f, cwd, execArgv));
+  const results = await pool(files, 4, (f) => testFile(f, cwd, execArgv, env, tag));
   const cases = results.flatMap((r) => r.cases);
   const failed = cases.filter((c) => c.status === "fail");
   const step = {
@@ -145,7 +146,16 @@ const appFiles = [
   ...readdirSync(join(root, "packages")).flatMap((p) => testFiles(join(root, "packages", p, "test"), ".test.ts")),
   ...testFiles(join(root, "apps/hub/test"), ".test.ts"),
 ];
-await suite("App tests (money rules, Fiber adapter, hub)", appFiles, root, ["--import", "tsx"]);
+// The hub's own tests use SQLite above; they run again on Postgres when a test database is given
+// (CI starts one), as several hub instances share Postgres in production.
+const testDb = process.env.EVENLANE_TEST_DATABASE_URL?.trim();
+await suite("App tests (money rules, Fiber adapter, hub)", appFiles, root, ["--import", "tsx"], { EVENLANE_TEST_DATABASE_URL: "" });
+if (testDb) {
+  await suite("Hub tests on Postgres (multi-instance)", testFiles(join(root, "apps/hub/test"), ".test.ts"), root, ["--import", "tsx"], { EVENLANE_TEST_DATABASE_URL: testDb }, "pg_");
+} else {
+  steps.push({ name: "Hub tests on Postgres (multi-instance)", status: "skip", ms: 0, detail: "set EVENLANE_TEST_DATABASE_URL to a Postgres database to run them" });
+  log("– Hub tests on Postgres — left out: set EVENLANE_TEST_DATABASE_URL to a Postgres database");
+}
 
 // pnpm keeps the web app's dependencies in apps/web; npm hoists them. Resolve from apps/web for both.
 const vite = join(dirname(createRequire(join(root, "apps/web/package.json")).resolve("vite/package.json")), "bin/vite.js");

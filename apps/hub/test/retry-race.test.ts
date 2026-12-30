@@ -1,4 +1,5 @@
 // A retry whose invoice is slow must not send once an earlier attempt turns out to have succeeded.
+import { testStore } from "./test-store.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FiberError, type FiberPort } from "@evenlane/fiber-port";
@@ -6,7 +7,7 @@ import { buildApp } from "../src/app.ts";
 import { Store } from "../src/store.ts";
 
 test("a retry does not send after an earlier attempt settles the share mid-flight", async () => {
-  const store = new Store(":memory:");
+  const store = testStore();
   let n = 0, sends = 0;
   const found = new Set<string>();
   let releaseInvoice: (() => void) | null = null;
@@ -40,19 +41,19 @@ test("a retry does not send after an earlier attempt settles the share mid-fligh
   const p1 = await call("POST", url, {}, b.body.token);
   await app.payments.drain(1000);
   await app.payments.sweep(); // NOT_SENT inferred
-  assert.equal(store.payment(p1.body.payment.id)!.status, "failed");
+  assert.equal((await store.payment(p1.body.payment.id))!.status, "failed");
   // retry starts; its invoice call is slow
   const p2 = call("POST", url, {}, b.body.token);
   await new Promise((r) => setTimeout(r, 20));
   // node now reports P1 did succeed (late success) -> obligation settled by P1
   found.add(hash(1));
   await app.payments.sweep();
-  assert.equal(store.obligation(ob.id)!.status, "paid");
+  assert.equal((await store.obligation(ob.id))!.status, "paid");
   releaseInvoice!();
   await p2; await app.payments.drain(1000);
   assert.equal(sends, 1, "only the first attempt reached send_payment");
-  const p2row = store.payments(tripId).find((p) => p.id !== p1.body.payment.id)!;
+  const p2row = (await store.payments(tripId)).find((p) => p.id !== p1.body.payment.id)!;
   assert.equal(p2row.status, "failed");
   assert.match(p2row.error ?? "", /^SHARE_CHANGED/);
-  const before = store.snapshot(); store.rebuildProjection(); assert.deepEqual(store.snapshot(), before);
+  const before = (await store.snapshot()); (await store.rebuildProjection()); assert.deepEqual((await store.snapshot()), before);
 });

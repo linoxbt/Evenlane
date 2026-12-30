@@ -1,4 +1,5 @@
 // Hosted-demo safety rules: spending caps, the organizer-only split rule, and settle times.
+import { testStore } from "./test-store.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeFiberPort } from "../../../packages/fiber-port/test/fake-port.ts";
@@ -6,7 +7,7 @@ import { buildApp, type AppOptions } from "../src/app.ts";
 import { Store } from "../src/store.ts";
 
 function setup(extra: Partial<AppOptions> = {}) {
-  const store = new Store(":memory:");
+  const store = testStore();
   const app = buildApp({ store, port: new FakeFiberPort(), pollMs: 1, pollTimeoutMs: 20, ...extra });
   const call = async (method: string, url: string, body?: unknown, token?: string) => {
     const res = await app.inject({ method: method as any, url, payload: body as any, headers: token ? { authorization: `Bearer ${token}` } : {} });
@@ -68,7 +69,7 @@ test("per-tab daily cap refuses a payment that would go over it; nothing is star
   const r = await call("POST", `/api/trips/${tripId}/obligations/${c.id}/pay`, { expectedAmountMinor: "100000000" }, cho.token);
   assert.equal(r.status, 429);
   assert.equal(r.body.error, "TAB_BUDGET");
-  assert.equal(store.payments(tripId).length, 1);
+  assert.equal((await store.payments(tripId)).length, 1);
 });
 
 test("hub-wide daily budget counts every tab", async () => {

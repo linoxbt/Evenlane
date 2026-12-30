@@ -34,7 +34,11 @@ export type Alerter = Alert & {
   checkTarget: () => Promise<boolean | null>;
 };
 /** Where "already sent" times are kept, so the hourly limit survives a restart. */
-export type AlertMemory = { lastSent(key: string): number | undefined; markSent(key: string, at: number): void };
+/**
+ * Where alerts remember when they last went out. `claim` records "sent at `at`" and returns true only if
+ * the alert was not sent in the last `windowMs`, in one step, so two instances never both send it.
+ */
+export type AlertMemory = { claim(key: string, at: number, windowMs: number): boolean | Promise<boolean> };
 
 type Target = { url: string; kind: "slack" | "discord" | "generic" };
 
@@ -66,10 +70,12 @@ export function alertBody(kind: Target["kind"], text: string, extra: Record<stri
 function memoryMap(): AlertMemory {
   const m = new Map<string, number>();
   return {
-    lastSent: (k) => m.get(k),
-    markSent: (k, at) => {
+    claim: (k, at, windowMs) => {
+      const t = m.get(k);
+      if (t !== undefined && at - t < windowMs) return false;
       m.set(k, at);
       if (m.size > 1000) for (const [key, v] of m) if (at - v > 24 * 60 * 60_000) m.delete(key);
+      return true;
     },
   };
 }
@@ -179,16 +185,22 @@ export function makeAlert(opts: {
     return `${prefix}: ${TITLES[kind]}${detail ? `\n${detail}` : ""}`;
   };
 
+  const recent = new Map<string, number>();
   const alert: Alert = (kind, info) => {
+    if (recent.size > 1000) for (const [k, v] of recent) if (Date.now() - v > repeatAfterMs) recent.delete(k);
     // The same alert about the same thing goes out at most once an hour, across restarts.
     const key = `${kind}:${String(info.paymentId ?? info.key ?? info.reason ?? "")}`;
-    const t = memory.lastSent(key);
-    if (t && Date.now() - t < repeatAfterMs) return;
-    memory.markSent(key, Date.now());
-    opts.log.warn({ alert: kind, ...info }, `NEEDS OPERATOR: ${TITLES[kind]}`);
-    if (!target && !fallback) return;
-    // When the Slack app itself is down, only the direct post can carry the news.
-    deliver(textOf(kind, info), { kind, at: new Date().toISOString(), ...info }, kind !== "alerts_down");
+    // This process's own record first (no wait), then the database's, which other instances share.
+    const local = recent.get(key);
+    if (local && Date.now() - local < repeatAfterMs) return;
+    recent.set(key, Date.now());
+    void (async () => {
+      if (!(await memory.claim(key, Date.now(), repeatAfterMs))) return;
+      opts.log.warn({ alert: kind, ...info }, `NEEDS OPERATOR: ${TITLES[kind]}`);
+      if (!target && !fallback) return;
+      // When the Slack app itself is down, only the direct post can carry the news.
+      deliver(textOf(kind, info), { kind, at: new Date().toISOString(), ...info }, kind !== "alerts_down");
+    })().catch((e) => opts.log.warn(e, "alert bookkeeping failed"));
   };
 
   /** Sends one test message and reports whether, and how, it got through. */

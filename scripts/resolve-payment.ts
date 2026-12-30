@@ -12,7 +12,7 @@ if (!paymentId || (outcome !== "succeeded" && outcome !== "failed")) {
   process.exit(2);
 }
 const store = new Store(process.env.DATABASE_PATH ?? "./data/evenlane.sqlite");
-const p = store.payment(paymentId);
+const p = (await store.payment(paymentId));
 if (!p) {
   console.error(`no payment ${paymentId}`);
   process.exit(1);
@@ -32,7 +32,7 @@ if (outcome === "succeeded") {
     console.error("fee must be a whole number of shannons");
     process.exit(2);
   }
-  store.append(p.tripId, [{ type: "PaymentSettled", paymentId: p.id, paymentHash: p.paymentHash, feeMinor: fee }]);
+  await store.append(p.tripId, [{ type: "PaymentSettled", paymentId: p.id, paymentHash: p.paymentHash, feeMinor: fee }]);
 } else {
   if (p.status !== "pending") {
     console.error(`only a pending payment can be marked failed (this one is ${p.status})`);
@@ -42,12 +42,12 @@ if (outcome === "succeeded") {
     console.error("give a reason, e.g. \"payer node get_payment says Failed\"");
     process.exit(2);
   }
-  store.append(p.tripId, [{ type: "PaymentFailed", paymentId: p.id, error: `OPERATOR: ${extra}` }]);
+  await store.append(p.tripId, [{ type: "PaymentFailed", paymentId: p.id, error: `OPERATOR: ${extra}` }]);
 }
 // Same bookkeeping the hub does after a payment resolves: cancel debts that now run both ways.
-const locked = new Set(store.pendingPaymentsForTrip(p.tripId).map((x) => x.obligationId));
-const offsets = computeOffsets(store.obligations(p.tripId), locked);
-if (offsets.length) store.append(p.tripId, [{ type: "ObligationsOffset", offsets }]);
-const after = store.payment(p.id)!;
+const locked = new Set((await store.pendingPaymentsForTrip(p.tripId)).map((x) => x.obligationId));
+const offsets = computeOffsets((await store.obligations(p.tripId)), locked);
+if (offsets.length) (await store.append(p.tripId, [{ type: "ObligationsOffset", offsets }]));
+const after = (await store.payment(p.id))!;
 console.log(`now: status=${after.status} error=${after.error ?? ""}`);
-store.close();
+await store.close();

@@ -1,5 +1,6 @@
 // Own-node tabs (non-custodial): the creditor's own node invoices, the debtor's own node pays,
 // and the hub only checks the invoice and the payment secret.
+import { testStore } from "./test-store.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeFiberPort } from "../../../packages/fiber-port/test/fake-port.ts";
@@ -10,7 +11,7 @@ const ADA_NODE = "02" + "ad".repeat(32);
 
 function setup(opts: { settlement?: "organizer" | "any" } = {}) {
   const port = new FakeFiberPort();
-  const store = new Store(":memory:");
+  const store = testStore();
   const app = buildApp({ store, port, pollMs: 1, pollTimeoutMs: 20, ...opts });
   const call = async (method: string, url: string, body?: unknown, token?: string) => {
     const res = await app.inject({ method: method as any, url, payload: body as any, headers: token ? { authorization: `Bearer ${token}` } : {} });
@@ -39,7 +40,7 @@ test("a share owed to someone with their own node settles node to node, with the
   const viaHub = await s.call("POST", `/api/trips/${t}/obligations/${ob.id}/pay`, {}, bao);
   assert.equal(viaHub.status, 409);
   assert.equal(viaHub.body.error, "OWN_NODES");
-  assert.equal(s.store.payments(t).length, 0);
+  assert.equal((await s.store.payments(t)).length, 0);
 
   const inv = s.port.issue("100000000", ADA_NODE); // Ada's node makes the invoice and keeps the secret
   assert.equal((await s.call("POST", `/api/trips/${t}/obligations/${ob.id}/invoice`, { invoice: inv.invoiceAddress }, bao)).body.error, "NOT_CREDITOR");
@@ -64,7 +65,7 @@ test("a share owed to someone with their own node settles node to node, with the
   assert.equal(proof.body.custody, "member");
   assert.equal(proof.body.proofBy, "payer");
   // Not the hub's money: it does not count against the hub's spending caps.
-  assert.equal(s.store.spentSince("1970-01-01T00:00:00.000Z"), 0n);
+  assert.equal((await s.store.spentSince("1970-01-01T00:00:00.000Z")), 0n);
 });
 
 test("invoices that don't match the share, the network or the connected node are refused", async () => {
@@ -167,9 +168,9 @@ test("replaying the event log rebuilds direct payments exactly", async () => {
   const inv = s.port.issue("100000000", ADA_NODE);
   const p = (await s.call("POST", `/api/trips/${t}/obligations/${ob.id}/invoice`, { invoice: inv.invoiceAddress }, ada)).body.payment;
   await s.call("POST", `/api/trips/${t}/payments/${p.id}/proof`, { preimage: inv.preimage }, ada);
-  const before = s.store.snapshot();
-  s.store.rebuildProjection();
-  assert.deepEqual(s.store.snapshot(), before);
+  const before = (await s.store.snapshot());
+  await s.store.rebuildProjection();
+  assert.deepEqual((await s.store.snapshot()), before);
 });
 
 test("with hub-node tabs off (mainnet), only own-node tabs start and old hub tabs send nothing", async () => {
@@ -194,6 +195,6 @@ test("with hub-node tabs off (mainnet), only own-node tabs start and old hub tab
   const pay = await call("POST", `/api/trips/${t}/obligations/${ob.id}/pay`, {}, b.body.token);
   assert.equal(pay.status, 403);
   assert.equal(pay.body.error, "HUB_TABS_OFF");
-  assert.equal(store.pendingPaymentsForTrip(t).length, 0);
+  assert.equal((await store.pendingPaymentsForTrip(t)).length, 0);
   assert.equal((await call("GET", `/api/trips/${t}`, undefined, b.body.token)).body.obligations[0].status, "open");
 });

@@ -4,7 +4,14 @@ import { makeAlert, type Alerter } from "./alerts.ts";
 import { Store } from "./store.ts";
 
 const env = process.env;
-const store = new Store(env.DATABASE_PATH ?? "./data/evenlane.sqlite");
+// Postgres when DATABASE_URL is set (several hub instances can share it), else one SQLite file.
+// EVENLANE_MIGRATE_FROM_SQLITE=1 copies the old SQLite file (DATABASE_PATH) into an empty Postgres at boot.
+const store = await Store.open({
+  databaseUrl: env.DATABASE_URL?.trim() || undefined,
+  databasePath: env.DATABASE_PATH ?? "./data/evenlane.sqlite",
+  migrateFrom: env.EVENLANE_MIGRATE_FROM_SQLITE === "1" ? env.DATABASE_PATH ?? "./data/evenlane.sqlite" : undefined,
+});
+console.log(`[store] ${store.dialect === "pg" ? "Postgres (DATABASE_URL)" : "SQLite (DATABASE_PATH)"}`);
 const paymentsFrozen = env.EVENLANE_PAYMENTS_FROZEN === "1";
 // EVENLANE_AUTO_BIND=organizer (public live demo): each tab's organizer is paid on the payee node
 // and every other member pays from the payer node, so nobody has to be bound by hand.
@@ -13,10 +20,10 @@ if (autoBind && autoBind !== "organizer") console.error(`[config] EVENLANE_AUTO_
 const port = fiberPortFromEnv(env, {
   autoRole:
     autoBind === "organizer"
-      ? (memberId) => {
-          const m = store.member(memberId);
+      ? async (memberId) => {
+          const m = await store.member(memberId);
           if (!m) return undefined;
-          return store.members(m.tripId)[0]?.id === memberId ? "payee" : "payer";
+          return (await store.members(m.tripId))[0]?.id === memberId ? "payee" : "payer";
         }
       : undefined,
 });
@@ -115,7 +122,7 @@ alertImpl = makeAlert({
   slackChannel: env.EVENLANE_ALERT_SLACK_CHANNEL,
   log: app.log,
   hub: env.RAILWAY_PUBLIC_DOMAIN || undefined,
-  memory: { lastSent: (k) => store.alertSentAt(k), markSent: (k, at) => store.markAlertSent(k, at) },
+  memory: { claim: (k, at, windowMs) => store.claimAlert(k, at, windowMs) },
 });
 // Watchdog for the alert path itself: every 5 minutes, when the target is the Slack app.
 setInterval(() => void alertImpl?.checkTarget().catch(() => undefined), 5 * 60_000).unref();
@@ -126,7 +133,20 @@ const portNum = Number(env.PORT ?? env.HUB_PORT ?? 8787);
 await app.listen({ port: portNum, host: env.HOST ?? (env.PORT ? "0.0.0.0" : "127.0.0.1") });
 app.log.info(`Evenlane hub on :${portNum}, FIBER_MODE=${port.mode}${paymentsFrozen ? " (payments paused)" : ""}`);
 
-const sweep = () => app.payments.sweep().catch((e) => app.log.warn(e, "sweep failed"));
+// Background jobs (sweeper, rebalancer) run on one instance at a time: the one holding the leader lock.
+// With SQLite there is only one instance, which always leads. Another instance takes over within a
+// sweep interval of the leader going away.
+let leading = false;
+const lead = async (): Promise<boolean> => {
+  const now = await store.isLeader().catch(() => false);
+  if (now !== leading) app.log.info(now ? "leader: this instance runs the background jobs" : "follower: another instance runs the background jobs");
+  leading = now;
+  return now;
+};
+const sweep = async () => {
+  if (!(await lead())) return;
+  await app.payments.sweep().catch((e) => app.log.warn(e, "sweep failed"));
+};
 void (async () => {
   if (port instanceof LiveFiberPort) {
     try {
@@ -147,7 +167,7 @@ if (port instanceof LiveFiberPort && env.EVENLANE_REBALANCE !== "0" && !payments
   let running = false;
   let first = true;
   const rebalance = async () => {
-    if (running) return;
+    if (running || !(await lead())) return;
     running = true;
     try {
       const r = await (port as LiveFiberPort).rebalance({ network: (env.EVENLANE_NETWORK as "testnet" | "mainnet") ?? "testnet" });
@@ -179,7 +199,7 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
       await app.close();
       await app.payments.drain(10_000);
     } finally {
-      store.close();
+      await store.close().catch(() => undefined);
       process.exit(0);
     }
   });

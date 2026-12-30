@@ -1,3 +1,4 @@
+import { testStore } from "./test-store.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FiberError, type FiberPort } from "@evenlane/fiber-port";
@@ -6,7 +7,7 @@ import { buildApp, sweepPending, normalizeJoinCode } from "../src/app.ts";
 import { Store } from "../src/store.ts";
 
 function setup(port: FiberPort = new FakeFiberPort()) {
-  const store = new Store(":memory:");
+  const store = testStore();
   const app = buildApp({ store, port, pollMs: 1, pollTimeoutMs: 20 });
   const call = async (method: string, url: string, body?: unknown, token?: string) => {
     const res = await app.inject({ method: method as any, url, payload: body as any, headers: token ? { authorization: `Bearer ${token}` } : {} });
@@ -95,9 +96,9 @@ test("replay rebuilds the projection exactly", async () => {
   const ob = view.body.obligations.find((o: any) => o.fromMemberId === bao.id);
   await call("POST", `/api/trips/${tripId}/obligations/${ob.id}/pay`, undefined, bao.token);
 
-  const before = store.snapshot();
-  store.rebuildProjection();
-  assert.deepEqual(store.snapshot(), before);
+  const before = (await store.snapshot());
+  await store.rebuildProjection();
+  assert.deepEqual((await store.snapshot()), before);
   // tokens still work after replay (tokenHash survives)
   assert.equal((await call("GET", `/api/trips/${tripId}`, undefined, ada.token)).status, 200);
 });

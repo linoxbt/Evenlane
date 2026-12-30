@@ -1,4 +1,5 @@
 // Partial payments, spending limits shown to people, stuck-payment alerts, operator routes.
+import { testStore } from "./test-store.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { FiberPort, FiberPayResult } from "@evenlane/fiber-port";
@@ -11,7 +12,7 @@ import type { AlertKind } from "../src/payments.ts";
 const OPS = "o".repeat(40);
 
 function setup(port: FiberPort = new FakeFiberPort(), extra: Partial<AppOptions> = {}) {
-  const store = new Store(":memory:");
+  const store = testStore();
   const alerts: { kind: AlertKind; info: Record<string, unknown> }[] = [];
   const app = buildApp({ store, port, pollMs: 2, pollTimeoutMs: 40, payRespondWithinMs: 500, opsToken: OPS, alert: (kind, info) => alerts.push({ kind, info }), ...extra });
   const call = async (method: string, url: string, body?: unknown, token?: string) => {
@@ -37,7 +38,7 @@ test("a share can be paid in parts; each part settles only itself", async () => 
   const one = await s.call("POST", t.payUrl, { expectedAmountMinor: "500", amountMinor: "200" }, t.bao.token);
   assert.equal(one.status, 200, JSON.stringify(one.body));
   assert.equal(one.body.payment.amountMinor, "200");
-  let ob = s.store.obligation(t.ob.id)!;
+  let ob = (await s.store.obligation(t.ob.id))!;
   assert.equal(ob.status, "open");
   assert.equal(ob.settledMinor, "200");
   // The person must confirm what is left now; the old figure is refused.
@@ -46,13 +47,13 @@ test("a share can be paid in parts; each part settles only itself", async () => 
   assert.equal((await s.call("POST", t.payUrl, { amountMinor: "0" }, t.bao.token)).body.error, "BAD_AMOUNT");
   const two = await s.call("POST", t.payUrl, { expectedAmountMinor: "300" }, t.bao.token); // the rest
   assert.equal(two.body.payment.amountMinor, "300");
-  ob = s.store.obligation(t.ob.id)!;
+  ob = (await s.store.obligation(t.ob.id))!;
   assert.equal(ob.status, "paid");
   // The invoice names no receipt: it is public to anyone holding it.
-  for (const p of s.store.payments(t.tripId)) assert.ok(!/dinner|Ana/i.test(JSON.stringify(p)));
-  const before = s.store.snapshot();
-  s.store.rebuildProjection();
-  assert.deepEqual(s.store.snapshot(), before);
+  for (const p of (await s.store.payments(t.tripId))) assert.ok(!/dinner|Ana/i.test(JSON.stringify(p)));
+  const before = (await s.store.snapshot());
+  await s.store.rebuildProjection();
+  assert.deepEqual((await s.store.snapshot()), before);
 });
 
 test("spending limits are shown to people and say how much can be paid now", async () => {
@@ -84,7 +85,7 @@ test("a payment the node keeps reporting in flight is flagged, alerted once, and
   await s.app.payments.drain(1000);
   await s.app.payments.sweep();
   await s.app.payments.sweep();
-  const p = s.store.payment(r.body.payment.id)!;
+  const p = (await s.store.payment(r.body.payment.id))!;
   assert.equal(p.status, "pending");
   assert.equal(p.needsOperator, true);
   assert.equal(s.alerts.filter((a) => a.kind === "payment_stuck").length, 1);
@@ -126,10 +127,10 @@ test("the operator can archive a test tab: it leaves the public counts and can n
   const list = (await s.call("GET", "/api/ops/trips", undefined, OPS)).body.trips;
   assert.deepEqual(list.map((x: any) => [x.id, x.members, x.receipts, x.archivedAt]), [[t.tripId, 2, 1, null]]);
   assert.equal((await s.call("POST", `/api/ops/trips/${t.tripId}/archive`, {}, OPS)).status, 200);
-  s.store.stats(); // the stats route caches for 10 s; read the store directly
-  assert.equal(s.store.stats().tabs, 0);
-  assert.equal(s.store.stats().people, 0);
-  const code = s.store.trip(t.tripId)!.joinCode;
+  (await s.store.stats()); // the stats route caches for 10 s; read the store directly
+  assert.equal((await s.store.stats()).tabs, 0);
+  assert.equal((await s.store.stats()).people, 0);
+  const code = (await s.store.trip(t.tripId))!.joinCode;
   assert.equal((await s.call("POST", "/api/trips/join", { joinCode: code, displayName: "Cho" })).status, 404);
 });
 
@@ -307,17 +308,21 @@ test("the watchdog reports a silent Slack app after two failed health checks, st
 });
 
 test("the hourly limit survives a restart, and a short shared token turns the webhook off", async () => {
-  const store = new Store(":memory:");
-  const memory = { lastSent: (k: string) => store.alertSentAt(k), markSent: (k: string, at: number) => store.markAlertSent(k, at) };
+  const store = testStore();
+  const memory = { claim: (k: string, at: number, w: number) => store.claimAlert(k, at, w) };
   let posts = 0;
   const fetchImpl = (async () => {
     posts += 1;
     return new Response("{}", { status: 200 });
   }) as typeof fetch;
   makeAlert({ webhookUrl: "https://alerts.example/hook", log: quietLog, memory, fetchImpl })("rebalance_failed", { reason: "low funds" });
-  // A new alerter (as after a restart) with the same store does not send it again within the hour.
+  // A new alerter (as after a restart, or another instance) with the same store does not send it
+  // again within the hour, even when both try at the same moment.
   makeAlert({ webhookUrl: "https://alerts.example/hook", log: quietLog, memory, fetchImpl })("rebalance_failed", { reason: "low funds" });
-  await tick();
+  // The database answers asynchronously (Postgres takes a round trip or two): wait for the first post,
+  // then long enough that a second one would have arrived.
+  for (let i = 0; i < 100 && posts === 0; i++) await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 200));
   assert.equal(posts, 1);
   const errors: string[] = [];
   const short = makeAlert({ webhookUrl: "http://evenlane-slack.railway.internal:8080/alerts", webhookToken: "short", log: { warn: () => {}, error: (_o, m) => errors.push(String(m)) }, fetchImpl });
