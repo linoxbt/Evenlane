@@ -1,10 +1,13 @@
 import assert from 'node:assert';
 import { after, describe, it } from 'node:test';
 import { authorized, createAlertServer, slackMessage } from '../alerts/receiver.js';
+import { createStatus } from '../alerts/status.js';
 
 describe('alert receiver', () => {
   const posted = [];
   let fail = false;
+  const status = createStatus();
+  status.setConnected(true);
   const server = createAlertServer({
     token: 't'.repeat(40),
     channel: 'C123',
@@ -12,7 +15,7 @@ describe('alert receiver', () => {
       if (fail) throw new Error('channel_not_found');
       posted.push(msg);
     },
-    isReady: () => true,
+    status,
     logger: { info: () => {}, error: () => {} },
   });
   const ready = new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -33,6 +36,8 @@ describe('alert receiver', () => {
     assert.equal(authorized('Bearer nope', 't'.repeat(40)), false);
     assert.equal(authorized(undefined, 't'.repeat(40)), false);
     assert.equal(authorized('Bearer x', ''), false);
+    // A short shared token is never accepted, even when it matches.
+    assert.equal(authorized('Bearer short-token', 'short-token'), false);
   });
 
   it('formats an alert with a bold title and the details below', () => {
@@ -48,6 +53,8 @@ describe('alert receiver', () => {
     assert.deepEqual(r, { status: 200, body: { ok: true } });
     assert.equal(posted.at(-1).channel, 'C123');
     assert.match(posted.at(-1).text, /test alert/);
+    assert.equal(status.snapshot().posted, 1);
+    assert.equal(status.snapshot().lastAlert.title, 'Evenlane: test alert');
   });
 
   it('refuses a missing or wrong token, bad JSON and an empty alert', async () => {
@@ -63,7 +70,36 @@ describe('alert receiver', () => {
     fail = true;
     assert.equal((await call('/alerts', { auth: `Bearer ${'t'.repeat(40)}`, body: { text: 'x' } })).status, 502);
     fail = false;
-    assert.deepEqual(await call('/health', { method: 'GET' }), { status: 200, body: { ok: true } });
+    assert.equal(status.snapshot().failed, 1);
+    assert.deepEqual(await call('/health', { method: 'GET' }), {
+      status: 200,
+      body: { ok: true, slack: 'connected', alerts: true },
+    });
     assert.equal((await call('/nope', { method: 'GET' })).status, 404);
+  });
+});
+
+describe('alert receiver without a usable token', () => {
+  it('refuses alerts when ALERT_TOKEN is shorter than 32 characters', async () => {
+    const status = createStatus();
+    status.setConnected(true);
+    const server = createAlertServer({
+      token: 'short',
+      channel: 'C1',
+      post: async () => assert.fail('must not post'),
+      status,
+      logger: { info: () => {}, error: () => {} },
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address();
+    const r = await fetch(`http://127.0.0.1:${port}/alerts`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer short', 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'x' }),
+    });
+    assert.equal(r.status, 503);
+    const h = await (await fetch(`http://127.0.0.1:${port}/health`)).json();
+    assert.equal(h.alerts, false);
+    server.close();
   });
 });

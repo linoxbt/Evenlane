@@ -13,14 +13,14 @@ flowchart LR
 
 ## Configuration
 
-| Variable | Purpose |
-| --- | --- |
-| `SLACK_BOT_TOKEN` | Bot User OAuth Token (`xoxb-…`), from **OAuth & Permissions** |
+| Variable          | Purpose                                                                         |
+| ----------------- | ------------------------------------------------------------------------------- |
+| `SLACK_BOT_TOKEN` | Bot User OAuth Token (`xoxb-…`), from **OAuth & Permissions**                   |
 | `SLACK_APP_TOKEN` | App-level token with `connections:write` (`xapp-…`), from **Basic Information** |
-| `ALERT_TOKEN` | Shared secret; the hub sends it as `EVENLANE_ALERT_WEBHOOK_TOKEN` |
-| `ALERT_CHANNEL` | Channel ID the alerts go to |
-| `PORT` | Port of the alert receiver (default 8080) |
-| `SLACK_LOG_LEVEL` | `debug` for verbose logs (default `info`) |
+| `ALERT_TOKEN`     | Shared secret; the hub sends it as `EVENLANE_ALERT_WEBHOOK_TOKEN`               |
+| `ALERT_CHANNEL`   | Channel ID the alerts go to                                                     |
+| `PORT`            | Port of the alert receiver (default 8080)                                       |
+| `SLACK_LOG_LEVEL` | `debug` for verbose logs (default `info`)                                       |
 
 On the hub, set `EVENLANE_ALERT_WEBHOOK_URL=http://<this service>.railway.internal:8080/alerts` and
 `EVENLANE_ALERT_WEBHOOK_TOKEN` to the same value as `ALERT_TOKEN`. The hub accepts plain http only for
@@ -28,10 +28,10 @@ On the hub, set `EVENLANE_ALERT_WEBHOOK_URL=http://<this service>.railway.intern
 
 ## Endpoints
 
-| Route | What |
-| --- | --- |
+| Route          | What                                                                                    |
+| -------------- | --------------------------------------------------------------------------------------- |
 | `POST /alerts` | `{"text": "..."}` with `Authorization: Bearer <ALERT_TOKEN>`; posted to `ALERT_CHANNEL` |
-| `GET /health` | 200 once the app is connected to Slack |
+| `GET /health`  | 200 once the app is connected to Slack                                                  |
 
 ## Development
 

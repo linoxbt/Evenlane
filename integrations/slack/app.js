@@ -1,9 +1,10 @@
 import { App, LogLevel } from '@slack/bolt';
 import { config } from 'dotenv';
-import { createAlertServer } from './alerts/receiver.js';
+import { createAlertServer, MIN_TOKEN_LENGTH } from './alerts/receiver.js';
+import { createStatus } from './alerts/status.js';
 import { registerListeners } from './listeners/index.js';
 
-config();
+config({ quiet: true });
 
 const missing = ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN'].filter((name) => !process.env[name]);
 if (missing.length) {
@@ -11,7 +12,10 @@ if (missing.length) {
   process.exit(1);
 }
 
-/** Initialization */
+const alertToken = process.env.ALERT_TOKEN?.trim();
+const alertChannel = process.env.ALERT_CHANNEL?.trim();
+const status = createStatus();
+
 const app = new App({
   token: process.env.SLACK_BOT_TOKEN,
   socketMode: true,
@@ -22,30 +26,36 @@ const app = new App({
   },
 });
 
-/** Register Listeners */
-registerListeners(app);
+registerListeners(app, { status, channel: alertChannel });
+
+// Track the Socket Mode connection, so /health and the Home tab show whether Slack is reachable.
+const socket = app.receiver?.client;
+if (socket?.on) {
+  socket.on('connected', () => status.setConnected(true));
+  socket.on('disconnected', () => status.setConnected(false));
+  socket.on('reconnecting', () => status.setConnected(false));
+}
 
 /** Evenlane alerts: the hub posts here over the private network; the bot posts them to the channel. */
-let ready = false;
 const alerts = createAlertServer({
-  token: process.env.ALERT_TOKEN,
-  channel: process.env.ALERT_CHANNEL,
+  token: alertToken,
+  channel: alertChannel,
   post: (msg) => app.client.chat.postMessage(msg),
-  isReady: () => ready,
+  status,
   logger: app.logger,
 });
 
-/** Start the Bolt App */
 (async () => {
   try {
     await app.start();
-    ready = true;
+    status.setConnected(true);
     app.logger.info('⚡️ Bolt app is running!');
     const port = Number(process.env.PORT ?? 8080);
     // "::" listens on IPv6 and IPv4, which Railway's private network uses.
     alerts.listen(port, '::', () => app.logger.info(`Alert receiver on :${port} (POST /alerts)`));
-    if (!process.env.ALERT_TOKEN || !process.env.ALERT_CHANNEL)
-      app.logger.info('ALERT_TOKEN or ALERT_CHANNEL not set: alerts are refused');
+    if (!alertChannel) app.logger.error('ALERT_CHANNEL is not set: alerts are refused');
+    if (!alertToken || alertToken.length < MIN_TOKEN_LENGTH)
+      app.logger.error(`ALERT_TOKEN must be at least ${MIN_TOKEN_LENGTH} characters: alerts are refused`);
   } catch (error) {
     app.logger.error('Failed to start the app', error);
     process.exit(1);

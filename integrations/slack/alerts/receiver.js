@@ -5,12 +5,14 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 
 const MAX_BODY = 16 * 1024;
+/** The shared alert token must be at least this long, or alerts are refused. */
+export const MIN_TOKEN_LENGTH = 32;
 const digest = (s) => createHash('sha256').update(s).digest();
 
 /** True when the request carries the shared alert token. Compared in constant time. */
 export function authorized(header, token) {
   const m = /^Bearer\s+(\S+)$/.exec(header ?? '');
-  return Boolean(token && m && timingSafeEqual(digest(m[1]), digest(token)));
+  return Boolean(token && token.length >= MIN_TOKEN_LENGTH && m && timingSafeEqual(digest(m[1]), digest(token)));
 }
 
 /** Turns an alert body into a Slack message: the first line bold, the details after it. */
@@ -29,17 +31,25 @@ export function slackMessage(body) {
 }
 
 /**
- * @param {{ token?: string, channel?: string, post: (msg: object) => Promise<unknown>, isReady: () => boolean, logger: { info: Function, error: Function } }} opts
+ * @param {{ token?: string, channel?: string, post: (msg: object) => Promise<unknown>, status: ReturnType<typeof import('./status.js').createStatus>, logger: { info: Function, error: Function } }} opts
  */
-export function createAlertServer({ token, channel, post, isReady, logger }) {
+export function createAlertServer({ token, channel, post, status, logger }) {
+  const configured = Boolean(token && token.length >= MIN_TOKEN_LENGTH && channel);
   return createServer((req, res) => {
-    const reply = (status, body) => {
-      res.writeHead(status, { 'content-type': 'application/json' });
+    const reply = (code, body) => {
+      res.writeHead(code, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     };
-    if (req.method === 'GET' && req.url === '/health') return reply(isReady() ? 200 : 503, { ok: isReady() });
+    if (req.method === 'GET' && req.url === '/health') {
+      const ok = status.healthy();
+      return reply(ok ? 200 : 503, {
+        ok,
+        slack: status.snapshot().connected ? 'connected' : 'disconnected',
+        alerts: configured,
+      });
+    }
     if (req.method !== 'POST' || req.url !== '/alerts') return reply(404, { error: 'not found' });
-    if (!token || !channel) return reply(503, { error: 'alerts are not configured' });
+    if (!configured) return reply(503, { error: 'alerts are not configured' });
     if (!authorized(req.headers.authorization, token)) return reply(401, { error: 'unauthorized' });
 
     let size = 0;
@@ -63,9 +73,12 @@ export function createAlertServer({ token, channel, post, isReady, logger }) {
       if (!msg) return reply(400, { error: 'text is required' });
       try {
         await post({ channel, ...msg });
-        logger.info(`alert posted: ${msg.text.split('\n')[0]}`);
+        const title = msg.text.split('\n')[0];
+        status.recordPosted(title);
+        logger.info(`alert posted: ${title}`);
         reply(200, { ok: true });
       } catch (error) {
+        status.recordFailed();
         logger.error('posting the alert to Slack failed', error);
         reply(502, { error: 'Slack refused the message' });
       }

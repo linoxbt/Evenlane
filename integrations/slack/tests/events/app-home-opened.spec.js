@@ -1,66 +1,52 @@
 import assert from 'node:assert';
 import { beforeEach, describe, it, mock } from 'node:test';
-import { appHomeOpenedCallback } from '../../listeners/events/app-home-opened.js';
+import { createStatus } from '../../alerts/status.js';
+import { createAppHomeOpenedCallback, homeView } from '../../listeners/events/app-home-opened.js';
 
-describe('events', () => {
-  let fakeClient;
-  let fakeEvent;
-  let fakeLogger;
+describe('home tab', () => {
+  let client;
+  let logger;
+  let status;
+  let callback;
 
   beforeEach(() => {
-    fakeClient = {
-      views: {
-        publish: mock.fn(),
-      },
-    };
-    fakeEvent = {
-      tab: 'home',
-      user: 'U123',
-    };
-    fakeLogger = {
-      error: mock.fn(),
-    };
+    client = { views: { publish: mock.fn() } };
+    logger = { error: mock.fn() };
+    status = createStatus();
+    callback = createAppHomeOpenedCallback({ status, channel: 'C0BR2K08D55' });
   });
 
-  it('should publish home view when tab is home', async () => {
-    await appHomeOpenedCallback({
-      client: fakeClient,
-      event: fakeEvent,
-      logger: fakeLogger,
-    });
-
-    assert.strictEqual(fakeClient.views.publish.mock.callCount(), 1);
-
-    const callArgs = fakeClient.views.publish.mock.calls[0].arguments[0];
-    assert.equal(callArgs.user_id, fakeEvent.user);
-    assert(callArgs.view);
+  it('publishes the status view to the user who opened the Home tab', async () => {
+    status.setConnected(true);
+    status.recordPosted('Evenlane: test alert');
+    await callback({ client, event: { tab: 'home', user: 'U123' }, logger });
+    assert.equal(client.views.publish.mock.callCount(), 1);
+    const { user_id, view } = client.views.publish.mock.calls[0].arguments[0];
+    assert.equal(user_id, 'U123');
+    const text = JSON.stringify(view);
+    assert.match(text, /<#C0BR2K08D55>/);
+    assert.match(text, /connected/);
+    assert.match(text, /Evenlane: test alert/);
   });
 
-  it('should not publish when event tab is not home', async () => {
-    fakeEvent.tab = 'about';
-
-    await appHomeOpenedCallback({
-      client: fakeClient,
-      event: fakeEvent,
-      logger: fakeLogger,
-    });
-
-    assert.strictEqual(fakeClient.views.publish.mock.callCount(), 0);
+  it('ignores the Messages and About tabs', async () => {
+    await callback({ client, event: { tab: 'messages', user: 'U123' }, logger });
+    assert.equal(client.views.publish.mock.callCount(), 0);
   });
 
-  it('should log error when views publish throws exception', async () => {
-    const testError = new Error('test exception');
-    fakeClient.views.publish = mock.fn(() => {
-      throw testError;
+  it('logs a failed publish instead of throwing', async () => {
+    const error = new Error('boom');
+    client.views.publish = mock.fn(() => {
+      throw error;
     });
+    await callback({ client, event: { tab: 'home', user: 'U123' }, logger });
+    assert.deepEqual(logger.error.mock.calls[0].arguments, [error]);
+  });
 
-    await appHomeOpenedCallback({
-      client: fakeClient,
-      event: fakeEvent,
-      logger: fakeLogger,
-    });
-
-    assert.strictEqual(fakeClient.views.publish.mock.callCount(), 1);
-    assert.deepEqual(fakeLogger.error.mock.calls[0].arguments, [testError]);
+  it('says when no alert has been posted and when the channel is missing', () => {
+    const text = JSON.stringify(homeView(createStatus().snapshot(), undefined));
+    assert.match(text, /none since the app started/);
+    assert.match(text, /not set/);
+    assert.match(text, /reconnecting/);
   });
 });
