@@ -6,6 +6,7 @@ set -uo pipefail
 NODES_DIR="${EVENLANE_NODES_DIR:-/data/fiber}"
 FNN="${FNN:-/usr/local/bin/fnn}"
 export RUST_LOG="${RUST_LOG:-info}"
+LOG_WATCH="${EVENLANE_LOG_WATCH:-/app/scripts/node-log-watch.mjs}"
 # The node-key password ships inside the encrypted bundle (.password); an env value wins.
 if [ -z "${FIBER_SECRET_KEY_PASSWORD:-}" ] && [ -f "$NODES_DIR/.password" ]; then
   FIBER_SECRET_KEY_PASSWORD="$(cat "$NODES_DIR/.password")"
@@ -17,7 +18,12 @@ stop_all() { for p in "${pids[@]}"; do kill -TERM "$p" 2>/dev/null; done; wait; 
 trap 'echo "[supervise] stopping"; stop_all; exit 0' TERM INT
 for n in a b; do
   echo "[supervise] starting fnn node $n"
-  (cd "$NODES_DIR/$n" && exec "$FNN" -c config.yml -d .) &
+  if [ -f "$LOG_WATCH" ]; then
+    # Every line still reaches the container log; ERROR lines also become hub alerts.
+    (cd "$NODES_DIR/$n" && exec "$FNN" -c config.yml -d . > >(node "$LOG_WATCH" "$n") 2>&1) &
+  else
+    (cd "$NODES_DIR/$n" && exec "$FNN" -c config.yml -d .) &
+  fi
   pids+=($!)
 done
 wait_rpc() {
