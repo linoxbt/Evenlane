@@ -48,7 +48,7 @@ export type PaymentOptions = {
   alert?: Alert;
 };
 
-export type AlertKind = "payment_stuck" | "overpaid" | "late_success" | "rebalance_failed";
+export type AlertKind = "payment_stuck" | "overpaid" | "late_success" | "rebalance_failed" | "node_error" | "deploy_failed" | "alerts_down";
 export type Alert = (kind: AlertKind, info: Record<string, unknown>) => void;
 
 export type Failure = { code: string; status: number; message: string };

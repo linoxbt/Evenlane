@@ -7,7 +7,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { ulid } from "ulid";
-import { ZodError, type ZodType } from "zod";
+import { z, ZodError, type ZodType } from "zod";
 import {
   AddReceiptBody, CreateTripBody, DirectInvoiceBody, JoinTripBody, MAX_MEMBERS, MAX_RECEIPTS, PayBody, PaymentProofBody, SetFiberNodeBody,
   settlementOf, type Asset, type Member, type PublicMember, type Receipt, type Trip, type TripView,
@@ -55,7 +55,9 @@ export type AppOptions = PaymentOptions & {
   /** Bearer token for the operator routes under /api/ops (at least 32 characters). Off when unset. */
   opsToken?: string;
   /** Sends a test message to the alert channel (POST /api/ops/alert-test). */
-  alertTest?: () => Promise<{ configured: boolean; delivered: boolean; status?: number; error?: string }>;
+  alertTest?: () => Promise<{ configured: boolean; delivered: boolean; via?: string; status?: number; error?: string }>;
+  /** Secret path segment for Railway's deploy webhook (POST /api/ops/railway/:token), 32+ characters. Off when unset. */
+  railwayWebhookToken?: string;
 };
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -459,6 +461,44 @@ export function buildApp(opts: AppOptions): FastifyInstance & { payments: Paymen
     api.post("/api/ops/alert-test", async (req) => {
       authOps(req);
       return opts.alertTest ? await opts.alertTest() : { configured: false, delivered: false };
+    });
+
+    /** An error line from a Fiber node (sent by the nodes service): raised as a "node_error" alert. */
+    const NodeAlert = z.object({
+      node: z.enum(["a", "b"]),
+      module: z.string().min(1).max(120),
+      message: z.string().min(1).max(1000),
+    });
+    api.post("/api/ops/node-alert", async (req) => {
+      authOps(req);
+      const b = parse(NodeAlert, req.body);
+      opts.alert?.("node_error", { key: `${b.node}:${b.module}`, node: b.node, module: b.module, message: b.message });
+      return { ok: true };
+    });
+
+    /**
+     * Railway's project webhook for failed, crashed and out-of-memory deployments. Railway can't send a
+     * header, so the secret is in the path; this route is never logged, to keep the secret out of logs.
+     */
+    const railwayKey = opts.railwayWebhookToken && opts.railwayWebhookToken.length >= 32 ? Buffer.from(sha256(opts.railwayWebhookToken)) : null;
+    const RAILWAY_FAILURES = new Set(["Deployment.failed", "Deployment.crashed", "Deployment.oom_killed"]);
+    api.post<{ Params: { token: string } }>("/api/ops/railway/:token", { logLevel: "silent" }, async (req) => {
+      if (!railwayKey || !timingSafeEqual(Buffer.from(sha256(req.params.token)), railwayKey)) throw new HttpError(404, "NOT_FOUND", "Not found.");
+      const b = (req.body ?? {}) as Record<string, any>;
+      const type = String(b.type ?? "");
+      if (!RAILWAY_FAILURES.has(type)) return { ok: true, ignored: true };
+      const res = (b.resource ?? {}) as Record<string, any>;
+      const service = String(res.service?.name ?? b.service?.name ?? "unknown service");
+      const deployment = String(res.deployment?.id ?? b.deployment?.id ?? "");
+      opts.alert?.("deploy_failed", {
+        key: `${service}:${deployment || type}`,
+        event: type,
+        service,
+        environment: String(res.environment?.name ?? b.environment?.name ?? ""),
+        deployment,
+        status: String(b.details?.status ?? b.status ?? ""),
+      });
+      return { ok: true };
     });
 
     /** Archive a tab (for example a test tab): it can no longer be joined and leaves the public counts. */

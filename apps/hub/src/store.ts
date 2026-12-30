@@ -50,7 +50,21 @@ export class Store {
       CREATE INDEX IF NOT EXISTS payments_obligation ON payments(obligation_id);
       -- At most one payment in flight per obligation, enforced by the database itself.
       CREATE UNIQUE INDEX IF NOT EXISTS payments_one_pending ON payments(obligation_id) WHERE status = 'pending';
+      -- When each operator alert last went out, so its hourly limit survives a restart. Not an event:
+      -- it is bookkeeping for the alerter, not part of any tab.
+      CREATE TABLE IF NOT EXISTS alerts_sent (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
     `);
+  }
+
+  /** When the alert with this key last went out (ms), if ever. */
+  alertSentAt(key: string): number | undefined {
+    const row = this.q("SELECT at FROM alerts_sent WHERE key = ?").get(key) as { at: number } | undefined;
+    return row?.at;
+  }
+
+  markAlertSent(key: string, at: number): void {
+    this.q("INSERT INTO alerts_sent (key, at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET at = excluded.at").run(key, at);
+    this.q("DELETE FROM alerts_sent WHERE at < ?").run(at - 7 * 24 * 60 * 60_000);
   }
 
   /** Prepared statements are compiled once and reused. */

@@ -74,6 +74,8 @@ function minorFromEnv(name: string, def: bigint): bigint | undefined {
 // Alerts are bound once the app (and its logger) exists.
 let alertImpl: Alerter | null = null;
 const opsToken = env.EVENLANE_OPS_TOKEN?.trim() || undefined;
+const railwayToken = env.EVENLANE_RAILWAY_WEBHOOK_TOKEN?.trim() || undefined;
+if (railwayToken && railwayToken.length < 32) console.error("[config] EVENLANE_RAILWAY_WEBHOOK_TOKEN must be at least 32 characters; the Railway webhook route is off");
 if (opsToken && opsToken.length < 32) console.error("[config] EVENLANE_OPS_TOKEN must be at least 32 characters; operator routes are off");
 
 const app = buildApp({
@@ -98,8 +100,19 @@ const app = buildApp({
   opsToken: opsToken && opsToken.length >= 32 ? opsToken : undefined,
   alert: (kind, info) => alertImpl?.(kind, info),
   alertTest: () => alertImpl!.test(),
+  railwayWebhookToken: railwayToken && railwayToken.length >= 32 ? railwayToken : undefined,
 });
-alertImpl = makeAlert({ webhookUrl: env.EVENLANE_ALERT_WEBHOOK_URL, webhookToken: env.EVENLANE_ALERT_WEBHOOK_TOKEN, log: app.log, hub: env.RAILWAY_PUBLIC_DOMAIN || undefined });
+alertImpl = makeAlert({
+  webhookUrl: env.EVENLANE_ALERT_WEBHOOK_URL,
+  webhookToken: env.EVENLANE_ALERT_WEBHOOK_TOKEN,
+  slackBotToken: env.EVENLANE_ALERT_SLACK_BOT_TOKEN,
+  slackChannel: env.EVENLANE_ALERT_SLACK_CHANNEL,
+  log: app.log,
+  hub: env.RAILWAY_PUBLIC_DOMAIN || undefined,
+  memory: { lastSent: (k) => store.alertSentAt(k), markSent: (k, at) => store.markAlertSent(k, at) },
+});
+// Watchdog for the alert path itself: every 5 minutes, when the target is the Slack app.
+setInterval(() => void alertImpl?.checkTarget().catch(() => undefined), 5 * 60_000).unref();
 
 // Serve first, then talk to the nodes: a slow or restarting nodes service must not hold up the
 // health check. The boot sweep and every later sweep run one at a time (the engine guards it).

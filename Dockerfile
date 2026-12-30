@@ -48,4 +48,4 @@ ENV DATABASE_PATH=/data/evenlane.sqlite \
 EXPOSE 8787
 # Starts as root only long enough to give the (root-owned) volume to the node user.
 ENTRYPOINT ["evenlane-entrypoint"]
-CMD ["node", "--import", "tsx", "apps/hub/src/main.ts"]
+CMD ["node", "--disable-warning=ExperimentalWarning", "--import", "tsx", "apps/hub/src/main.ts"]

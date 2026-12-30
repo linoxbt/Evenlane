@@ -168,14 +168,14 @@ test("Slack gets only text, Discord only content; the test alert reports deliver
   await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(Object.keys(bodies.slack[0]), ["text"]);
   assert.match(bodies.slack[0].text, /paid more than was left/);
-  assert.deepEqual(await slack.test(), { configured: true, delivered: true, status: 200 });
+  assert.deepEqual(await slack.test(), { configured: true, delivered: true, via: "primary", status: 200 });
   assert.match(bodies.slack[1].text, /test alert/);
 
   const discord = makeAlert({ webhookUrl: "https://discord.com/api/webhooks/1/x", log, fetchImpl: fake("discord", 404) });
   discord("late_success", { paymentId: "p8" });
   await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(Object.keys(bodies.discord[0]), ["content"]);
-  assert.deepEqual(await discord.test(), { configured: true, delivered: false, status: 404 });
+  assert.deepEqual(await discord.test(), { configured: true, delivered: false, status: 404, error: "the alert target answered 404" });
   assert.deepEqual(await makeAlert({ log }).test(), { configured: false, delivered: false });
 });
 
@@ -207,7 +207,7 @@ test("the Slack app on Railway's private network gets the alert with the shared 
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(seen[0].auth, `Bearer ${"s".repeat(40)}`);
   assert.match(seen[0].body.text, /unresolved/);
-  assert.deepEqual(await internal.test(), { configured: true, delivered: true, status: 200 });
+  assert.deepEqual(await internal.test(), { configured: true, delivered: true, via: "primary", status: 200 });
   // Slack's own webhook never gets the token.
   makeAlert({ webhookUrl: "https://hooks.slack.com/services/T/B/x", webhookToken: "s".repeat(40), log, fetchImpl })("overpaid", { paymentId: "p6" });
   await new Promise((r) => setTimeout(r, 5));
@@ -217,4 +217,136 @@ test("the Slack app on Railway's private network gets the alert with the shared 
   makeAlert({ webhookUrl: "http://evil.railway.internal.example.com/x", log, fetchImpl })("overpaid", { paymentId: "p4" });
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(seen.length, count);
+});
+
+const quietLog = { warn: () => {}, error: () => {} };
+const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+
+test("a failed delivery is retried until it gets through", async () => {
+  let calls = 0;
+  const fetchImpl = (async () => {
+    calls += 1;
+    if (calls < 3) throw new Error("connect ECONNREFUSED");
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  const errors: string[] = [];
+  const a = makeAlert({ webhookUrl: "https://alerts.example/hook", log: { warn: () => {}, error: (_o, m) => errors.push(String(m)) }, retryDelaysMs: [1, 1, 1], fetchImpl });
+  a("payment_stuck", { paymentId: "p1" });
+  await tick(50);
+  assert.equal(calls, 3);
+  assert.deepEqual(errors, []);
+});
+
+test("when every attempt fails the alert is logged as not delivered", async () => {
+  const errors: string[] = [];
+  const fetchImpl = (async () => new Response("no", { status: 503 })) as typeof fetch;
+  const a = makeAlert({ webhookUrl: "https://alerts.example/hook", log: { warn: () => {}, error: (_o, m) => errors.push(String(m)) }, retryDelaysMs: [1, 1], fetchImpl });
+  a("overpaid", { paymentId: "p2" });
+  await tick(50);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /NOT delivered/);
+});
+
+test("when the Slack app is down the hub posts straight to Slack with the bot token", async () => {
+  const seen: { url: string; auth: string | null; body: any }[] = [];
+  const fetchImpl = (async (u: any, init: any) => {
+    const url = String(u);
+    seen.push({ url, auth: init?.headers?.authorization ?? null, body: init?.body ? JSON.parse(init.body) : null });
+    if (url.includes("railway.internal")) throw new Error("connect ECONNREFUSED");
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }) as typeof fetch;
+  const a = makeAlert({
+    webhookUrl: "http://evenlane-slack.railway.internal:8080/alerts",
+    webhookToken: "s".repeat(40),
+    slackBotToken: "xoxb-test",
+    slackChannel: "C123",
+    slackApi: "https://slack.example/api",
+    log: quietLog,
+    retryDelaysMs: [],
+    fetchImpl,
+  });
+  a("payment_stuck", { paymentId: "p3" });
+  await tick();
+  const direct = seen.find((s) => s.url === "https://slack.example/api/chat.postMessage");
+  assert.ok(direct, "posted to chat.postMessage");
+  assert.equal(direct!.auth, "Bearer xoxb-test");
+  assert.equal(direct!.body.channel, "C123");
+  assert.match(direct!.body.text, /unresolved/);
+  assert.deepEqual(await a.test(), { configured: true, delivered: true, via: "fallback", status: undefined });
+});
+
+test("the watchdog reports a silent Slack app after two failed health checks, straight to Slack", async () => {
+  let healthy = true;
+  const seen: string[] = [];
+  const fetchImpl = (async (u: any) => {
+    const url = String(u);
+    seen.push(url);
+    if (url.endsWith("/health")) return new Response("{}", { status: healthy ? 200 : 503 });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }) as typeof fetch;
+  const a = makeAlert({
+    webhookUrl: "http://evenlane-slack.railway.internal:8080/alerts",
+    webhookToken: "s".repeat(40),
+    slackBotToken: "xoxb-test",
+    slackChannel: "C123",
+    slackApi: "https://slack.example/api",
+    log: quietLog,
+    fetchImpl,
+  });
+  assert.equal(await a.checkTarget(), true);
+  healthy = false;
+  assert.equal(await a.checkTarget(), false);
+  assert.equal(seen.filter((u) => u.includes("chat.postMessage")).length, 0);
+  assert.equal(await a.checkTarget(), false);
+  await tick();
+  assert.equal(seen.filter((u) => u.includes("chat.postMessage")).length, 1);
+  // The news goes only to Slack directly, never to the app that is down.
+  assert.equal(seen.filter((u) => u.endsWith("/alerts")).length, 0);
+  // A webhook that is not on the private network has no watchdog.
+  assert.equal(await makeAlert({ webhookUrl: "https://hooks.slack.com/services/T/B/x", log: quietLog, fetchImpl }).checkTarget(), null);
+});
+
+test("the hourly limit survives a restart, and a short shared token turns the webhook off", async () => {
+  const store = new Store(":memory:");
+  const memory = { lastSent: (k: string) => store.alertSentAt(k), markSent: (k: string, at: number) => store.markAlertSent(k, at) };
+  let posts = 0;
+  const fetchImpl = (async () => {
+    posts += 1;
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  makeAlert({ webhookUrl: "https://alerts.example/hook", log: quietLog, memory, fetchImpl })("rebalance_failed", { reason: "low funds" });
+  // A new alerter (as after a restart) with the same store does not send it again within the hour.
+  makeAlert({ webhookUrl: "https://alerts.example/hook", log: quietLog, memory, fetchImpl })("rebalance_failed", { reason: "low funds" });
+  await tick();
+  assert.equal(posts, 1);
+  const errors: string[] = [];
+  const short = makeAlert({ webhookUrl: "http://evenlane-slack.railway.internal:8080/alerts", webhookToken: "short", log: { warn: () => {}, error: (_o, m) => errors.push(String(m)) }, fetchImpl });
+  assert.match(errors[0], /at least 32 characters/);
+  assert.deepEqual(await short.test(), { configured: false, delivered: false });
+});
+
+test("node errors and Railway deploy failures become alerts; both routes are protected", async () => {
+  const RW = "r".repeat(40);
+  const s = setup(new FakeFiberPort(), { railwayWebhookToken: RW });
+  const body = { node: "a", module: "fnn::watchtower::actor", message: "Failed to get transactions" };
+  assert.equal((await s.call("POST", "/api/ops/node-alert", body)).status, 401);
+  assert.equal((await s.call("POST", "/api/ops/node-alert", { ...body, node: "c" }, OPS)).status, 400);
+  assert.equal((await s.call("POST", "/api/ops/node-alert", body, OPS)).status, 200);
+  const nodeAlert = s.alerts.find((a) => a.kind === "node_error");
+  assert.equal(nodeAlert?.info.key, "a:fnn::watchtower::actor");
+
+  assert.equal((await s.call("POST", `/api/ops/railway/${"x".repeat(40)}`, { type: "Deployment.crashed" })).status, 404);
+  const ignored = await s.call("POST", `/api/ops/railway/${RW}`, { type: "Deployment.deployed" });
+  assert.deepEqual(ignored.body, { ok: true, ignored: true });
+  const crashed = await s.call("POST", `/api/ops/railway/${RW}`, {
+    type: "Deployment.crashed",
+    resource: { service: { name: "fiber-nodes" }, environment: { name: "production" }, deployment: { id: "d1" } },
+  });
+  assert.equal(crashed.status, 200);
+  const deploy = s.alerts.find((a) => a.kind === "deploy_failed");
+  assert.equal(deploy?.info.service, "fiber-nodes");
+  assert.equal(deploy?.info.event, "Deployment.crashed");
+  // Without a configured secret the route does not exist.
+  const off = setup(new FakeFiberPort());
+  assert.equal((await off.call("POST", `/api/ops/railway/${RW}`, { type: "Deployment.crashed" })).status, 404);
 });
