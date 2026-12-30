@@ -99,7 +99,7 @@ const app = buildApp({
   alert: (kind, info) => alertImpl?.(kind, info),
   alertTest: () => alertImpl!.test(),
 });
-alertImpl = makeAlert({ webhookUrl: env.EVENLANE_ALERT_WEBHOOK_URL, log: app.log, hub: env.RAILWAY_PUBLIC_DOMAIN || undefined });
+alertImpl = makeAlert({ webhookUrl: env.EVENLANE_ALERT_WEBHOOK_URL, webhookToken: env.EVENLANE_ALERT_WEBHOOK_TOKEN, log: app.log, hub: env.RAILWAY_PUBLIC_DOMAIN || undefined });
 
 // Serve first, then talk to the nodes: a slow or restarting nodes service must not hold up the
 // health check. The boot sweep and every later sweep run one at a time (the engine guards it).

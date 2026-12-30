@@ -1,7 +1,9 @@
 // Operator alerts. Every alert is logged as "NEEDS OPERATOR"; when EVENLANE_ALERT_WEBHOOK_URL is set it
 // is also POSTed there. A Slack incoming webhook gets Slack's `text`, a Discord webhook gets Discord's
-// `content`, and any other https endpoint gets the full JSON (with both). Sending never throws and
-// never blocks a payment.
+// `content`, and any other endpoint gets the full JSON (with both), plus `Authorization: Bearer` when
+// EVENLANE_ALERT_WEBHOOK_TOKEN is set. URLs must be https, except a service on Railway's private
+// network (`http://<service>.railway.internal`), such as the Evenlane Slack app in integrations/slack.
+// Sending never throws and never blocks a payment.
 import type { Alert, AlertKind } from "./payments.ts";
 
 type Log = { warn: (o: unknown, msg?: string) => void };
@@ -18,10 +20,19 @@ export type Alerter = Alert & { test: () => Promise<AlertTestResult> };
 
 type Target = { url: string; kind: "slack" | "discord" | "generic" };
 
+/** https anywhere, or plain http only to a service on Railway's private network. */
+export function allowedAlertUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || (u.protocol === "http:" && u.hostname.endsWith(".railway.internal"));
+  } catch {
+    return false;
+  }
+}
+
 function targetOf(url: string | null): Target | null {
-  if (!url || !/^https:\/\//.test(url)) return null;
-  let host = "";
-  try { host = new URL(url).hostname; } catch { return null; }
+  if (!url || !allowedAlertUrl(url)) return null;
+  const host = new URL(url).hostname;
   if (host === "hooks.slack.com") return { url, kind: "slack" };
   if (host === "discord.com" || host === "discordapp.com") return { url, kind: "discord" };
   return { url, kind: "generic" };
@@ -34,9 +45,10 @@ export function alertBody(kind: Target["kind"], text: string, extra: Record<stri
   return JSON.stringify({ text, content: text.slice(0, 1900), ...extra });
 }
 
-export function makeAlert(opts: { webhookUrl?: string; log: Log; hub?: string; repeatAfterMs?: number; fetchImpl?: typeof fetch }): Alerter {
+export function makeAlert(opts: { webhookUrl?: string; webhookToken?: string; log: Log; hub?: string; repeatAfterMs?: number; fetchImpl?: typeof fetch }): Alerter {
   const url = opts.webhookUrl?.trim() || null;
-  if (url && !/^https:\/\//.test(url)) opts.log.warn({ url: url.replace(/\?.*/, "") }, "EVENLANE_ALERT_WEBHOOK_URL must be https; alerts are logged only");
+  if (url && !allowedAlertUrl(url)) opts.log.warn({ url: url.replace(/\?.*/, "") }, "EVENLANE_ALERT_WEBHOOK_URL must be https (or http to *.railway.internal); alerts are logged only");
+  const bearer = opts.webhookToken?.trim() || null;
   const target = targetOf(url);
   const repeatAfterMs = opts.repeatAfterMs ?? 60 * 60_000;
   const last = new Map<string, number>();
@@ -46,7 +58,7 @@ export function makeAlert(opts: { webhookUrl?: string; log: Log; hub?: string; r
   const post = (text: string, extra: Record<string, unknown>) =>
     send(target!.url, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...(bearer && target!.kind === "generic" ? { authorization: `Bearer ${bearer}` } : {}) },
       body: alertBody(target!.kind, text, extra),
       signal: AbortSignal.timeout(5000),
     });

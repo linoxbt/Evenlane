@@ -357,7 +357,7 @@ All settings are environment variables; [.env.example](.env.example) lists every
 | `PAY_LIMIT_PER_HOUR`, `RATE_LIMIT_PER_MIN` | payments per hour and requests per minute per client |
 | `EVENLANE_PAYMENTS_FROZEN` | `1`: send nothing and pause the rebalancer (while restoring nodes) |
 | `EVENLANE_REBALANCE`, `EVENLANE_REBALANCE_EVERY_MS` | move funds back to the paying node when its side falls below 40% |
-| `EVENLANE_ALERT_WEBHOOK_URL` | Slack or Discord incoming webhook (or any https endpoint) for alerts |
+| `EVENLANE_ALERT_WEBHOOK_URL`, `EVENLANE_ALERT_WEBHOOK_TOKEN` | where alerts go: the Evenlane Slack app on the private network (with its shared token), or a Slack or Discord incoming webhook |
 | `EVENLANE_OPS_TOKEN` | bearer token (32+ characters) for the `/api/ops` routes |
 | `EVENLANE_ROLE` | `nodes`: run only the two fnn nodes (the separate nodes service) |
 | `DATABASE_PATH`, `WEB_DIST`, `CORS_ORIGINS` | database file, built web app, allowed browser origins |
@@ -366,13 +366,14 @@ All settings are environment variables; [.env.example](.env.example) lists every
 
 ## Operations
 
-- **Hosting.** Netlify serves the web app; Railway runs the hub and a separate `fiber-nodes` service, so
-  deploying the hub never restarts the nodes. The image checks the fnn binary's SHA-256 before installing it.
+- **Hosting.** Netlify serves the web app; Railway runs the hub, a separate `fiber-nodes` service (so
+  deploying the hub never restarts the nodes) and the `evenlane-slack` alerts app. The image checks the fnn binary's SHA-256 before installing it.
 - **Alerts.** A stuck payment (30 minutes unresolved), an overpayment, a late success and a failed rebalance
   are logged as `NEEDS OPERATOR` and sent to `EVENLANE_ALERT_WEBHOOK_URL`, at most once an hour each.
-  To send them to Slack, follow [Sending alerts to Slack](docs/operations.md#sending-alerts-to-slack):
-  create an incoming webhook, set it as `EVENLANE_ALERT_WEBHOOK_URL` on the hub, and check delivery with
-  `POST /api/ops/alert-test`.
+  In the hosted setup they go to Slack through the Evenlane alerts app
+  ([integrations/slack](integrations/slack)), a Bolt app that takes them over Railway's private network
+  and posts them with its bot; an incoming webhook works too. Setup and the delivery check
+  (`POST /api/ops/alert-test`): [Sending alerts to Slack](docs/operations.md#sending-alerts-to-slack).
 - **Stuck payments.** A flagged payment stays locked, because money may have moved. Read `get_payment` on the
   paying node, then record the answer:
   ```bash
@@ -398,6 +399,7 @@ packages/shared/       types and zod request schemas
 scripts/               node keys and start, channel open, demo payment, evidence, resolve a payment,
                        container entrypoint, node move, encrypted backups
 scripts/live/          live checks against the hosted app (API and phone browser)
+integrations/slack/    Evenlane alerts: Bolt for JavaScript Slack app that posts operator alerts
 docs/                  testnet evidence, live checks, operations, spec, product notes, screenshots, video
 ```
 
@@ -443,6 +445,7 @@ docs/                  testnet evidence, live checks, operations, spec, product 
 | [docs/testnet-evidence.md](docs/testnet-evidence.md) | Nodes, channel, funding transaction and every payment, generated from the hub and CKB testnet |
 | [docs/live-checks.md](docs/live-checks.md) | Every run of the live checks, written by the scripts |
 | [docs/operations.md](docs/operations.md) | Running the nodes, backups, recovery, alerts, stuck payments |
+| [integrations/slack](integrations/slack) | The Slack app that posts operator alerts |
 | [docs/demo-notes.md](docs/demo-notes.md) | The first live run on 18 December 2026, step by step |
 | [docs/SPEC.md](docs/SPEC.md) | The build specification (revision 2) and where the build differs |
 | [docs/pmf.md](docs/pmf.md) | Who it is for and why they would keep using it |

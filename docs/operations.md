@@ -118,6 +118,26 @@ Two copies of one node's channel state must never both run, so the state moves e
 
 ## Sending alerts to Slack
 
+### Through the Evenlane alerts app (hosted setup)
+
+The `evenlane-slack` Railway service runs the Slack app in [integrations/slack](../integrations/slack)
+(app ID `A0D0U6C0Z5K`, bot "Evenlane alerts"). The hub posts each alert to it over the private network, and
+the bot posts it to the channel.
+
+| Service | Variable | Value |
+| --- | --- | --- |
+| evenlane-slack | `SLACK_BOT_TOKEN` | Bot User OAuth Token (`xoxb-…`) from the app's **OAuth & Permissions** page |
+| evenlane-slack | `SLACK_APP_TOKEN` | App-level token with `connections:write` (`xapp-…`) from **Basic Information** |
+| evenlane-slack | `ALERT_TOKEN` | a random secret of 32+ characters |
+| evenlane-slack | `ALERT_CHANNEL` | the channel's ID (in Slack: channel name → **View channel details**, at the bottom) |
+| evenlane (hub) | `EVENLANE_ALERT_WEBHOOK_URL` | `http://evenlane-slack.railway.internal:8080/alerts` |
+| evenlane (hub) | `EVENLANE_ALERT_WEBHOOK_TOKEN` | the same value as `ALERT_TOKEN` |
+
+Check delivery with `POST /api/ops/alert-test` (below). A `401` from the app means the two tokens differ; a
+`502` means Slack refused the post (check the bot token and the channel ID).
+
+### Through an incoming webhook
+
 The hub posts alerts on its own through a Slack incoming webhook. Set it up once:
 
 1. Open [api.slack.com/apps](https://api.slack.com/apps?new_app=1), choose **From scratch**, name the app

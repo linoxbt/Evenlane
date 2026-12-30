@@ -194,3 +194,27 @@ test("operator evidence lists every payment and the nodes' report, and the alert
   assert.equal(JSON.stringify(ev).includes(t.bao.token), false);
   assert.deepEqual((await s.call("POST", "/api/ops/alert-test", undefined, OPS)).body, { configured: true, delivered: true, status: 200 });
 });
+
+test("the Slack app on Railway's private network gets the alert with the shared bearer token; other plain http is refused", async () => {
+  const log = { warn: () => {} };
+  const seen: { url: string; auth: string | null; body: any }[] = [];
+  const fetchImpl = (async (u: any, init: any) => {
+    seen.push({ url: String(u), auth: init.headers.authorization ?? null, body: JSON.parse(init.body) });
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  const internal = makeAlert({ webhookUrl: "http://evenlane-slack.railway.internal:8080/alerts", webhookToken: "s".repeat(40), log, fetchImpl });
+  internal("payment_stuck", { paymentId: "p7", minutes: 31 });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(seen[0].auth, `Bearer ${"s".repeat(40)}`);
+  assert.match(seen[0].body.text, /unresolved/);
+  assert.deepEqual(await internal.test(), { configured: true, delivered: true, status: 200 });
+  // Slack's own webhook never gets the token.
+  makeAlert({ webhookUrl: "https://hooks.slack.com/services/T/B/x", webhookToken: "s".repeat(40), log, fetchImpl })("overpaid", { paymentId: "p6" });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(seen.at(-1)!.auth, null);
+  const count = seen.length;
+  makeAlert({ webhookUrl: "http://example.com/alerts", log, fetchImpl })("overpaid", { paymentId: "p5" });
+  makeAlert({ webhookUrl: "http://evil.railway.internal.example.com/x", log, fetchImpl })("overpaid", { paymentId: "p4" });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(seen.length, count);
+});
